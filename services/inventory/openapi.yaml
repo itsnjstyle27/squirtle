@@ -1,0 +1,377 @@
+openapi: 3.1.0
+info:
+  title: Squirtle Inventory API
+  version: 1.0.0
+  description: |
+    Serviceability and live stock for the storefront; stock levels, adjustments, holds and
+    reconciliation for staff. Reservations themselves go over gRPC (squirtle.inventory.v1),
+    called only by the order saga.
+servers:
+- url: http://localhost:8080
+  description: Through the gateway (the only public entry point)
+security:
+- bearer: []
+paths:
+  /v1/serviceability:
+    get:
+      operationId: checkServiceability
+      summary: Which dark store delivers to a point (nearest within its radius)
+      security: []
+      parameters:
+      - name: lat
+        in: query
+        required: true
+        schema:
+          type: number
+      - name: lng
+        in: query
+        required: true
+        schema:
+          type: number
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Serviceability'
+  /v1/stores:
+    get:
+      operationId: listStores
+      summary: All dark stores
+      security: []
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  stores:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Store'
+  /v1/stores/{storeID}/stock:
+    get:
+      operationId: getStoreStock
+      summary: Available units per product (on_hand - reserved)
+      security: []
+      parameters:
+      - name: storeID
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: product_ids
+        in: query
+        description: Comma-separated; all products when omitted
+        schema:
+          type: string
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  store_id:
+                    type: string
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        product_id:
+                          type: string
+                        available:
+                          type: integer
+        '404':
+          $ref: '#/components/responses/Problem'
+  /v1/ops/stores/{storeID}/inventory:
+    get:
+      operationId: listStockLevels
+      summary: 'Staff: stock levels'
+      parameters:
+      - name: storeID
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/StockLevel'
+        '403':
+          $ref: '#/components/responses/Problem'
+  /v1/ops/stores/{storeID}/inventory/{productID}/adjust:
+    post:
+      operationId: adjustStock
+      summary: 'Staff: change on_hand by delta (never below what is reserved)'
+      parameters:
+      - name: storeID
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: productID
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - delta
+              - reason
+              properties:
+                delta:
+                  type: integer
+                reason:
+                  type: string
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StockLevel'
+        '409':
+          description: below-reserved
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+  /v1/ops/holds:
+    get:
+      operationId: listHolds
+      summary: 'Staff: holds (stock reservations), newest first'
+      parameters:
+      - name: store_id
+        in: query
+        schema:
+          type: string
+      - name: status
+        in: query
+        schema:
+          enum:
+          - ACTIVE
+          - CONVERTED
+          - RELEASED
+      - name: stuck
+        in: query
+        description: Only ACTIVE holds past their TTL
+        schema:
+          type: boolean
+      - name: limit
+        in: query
+        schema:
+          type: integer
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  holds:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Hold'
+  /v1/ops/holds/stats:
+    get:
+      operationId: getHoldStats
+      summary: 'Staff: hold counts; balanced means total = active + converted + released'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  stats:
+                    $ref: '#/components/schemas/HoldStats'
+                  balanced:
+                    type: boolean
+  /v1/ops/inventory/reconcile:
+    get:
+      operationId: reconcileInventory
+      summary: 'Staff: stock invariants'
+      description: ok when holds balance, no ACTIVE hold is past its TTL, and for every product reserved
+        equals the units in ACTIVE holds and nothing is negative.
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                  hold_stats:
+                    $ref: '#/components/schemas/HoldStats'
+                  holds_balanced:
+                    type: boolean
+                  stock_mismatches:
+                    type: array
+                    items:
+                      type: object
+components:
+  securitySchemes:
+    bearer:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT (EdDSA, issued by identity, verified by the gateway)
+  parameters:
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: Client-chosen key (a UUID). A retry with the same key and body replays the first response;
+        the same key with a different body is a 422, and a retry while the first is still running is a
+        409.
+      schema:
+        type: string
+        maxLength: 255
+  responses:
+    Problem:
+      description: Error (RFC 7807 problem details)
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+  schemas:
+    Problem:
+      type: object
+      required:
+      - type
+      - title
+      - status
+      properties:
+        type:
+          type: string
+          example: urn:squirtle:problem:insufficient-stock
+        title:
+          type: string
+        status:
+          type: integer
+        detail:
+          type: string
+        instance:
+          type: string
+        trace_id:
+          type: string
+          description: Look the request up in Jaeger
+        correlation_id:
+          type: string
+    Store:
+      type: object
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        address:
+          type: string
+        lat:
+          type: number
+        lng:
+          type: number
+        radius_m:
+          type: integer
+    Serviceability:
+      type: object
+      properties:
+        serviceable:
+          type: boolean
+        store:
+          $ref: '#/components/schemas/Store'
+        distance_m:
+          type: integer
+        eta_minutes:
+          type: integer
+    StockLevel:
+      type: object
+      properties:
+        product_id:
+          type: string
+        on_hand:
+          type: integer
+        reserved:
+          type: integer
+        available:
+          type: integer
+        updated_at:
+          type: string
+          format: date-time
+    Hold:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        order_id:
+          type: string
+          format: uuid
+        store_id:
+          type: string
+        status:
+          enum:
+          - ACTIVE
+          - CONVERTED
+          - RELEASED
+        expires_at:
+          type:
+          - string
+          - 'null'
+          format: date-time
+          description: Null once the order is paid (the hold no longer expires)
+        release_reason:
+          type:
+          - string
+          - 'null'
+        trace_id:
+          type:
+          - string
+          - 'null'
+        created_at:
+          type: string
+          format: date-time
+        items:
+          type: array
+          items:
+            type: object
+            properties:
+              product_id:
+                type: string
+              qty:
+                type: integer
+    HoldStats:
+      type: object
+      properties:
+        total:
+          type: integer
+        active:
+          type: integer
+        converted:
+          type: integer
+        released:
+          type: integer
+        stuck:
+          type: integer

@@ -1,0 +1,170 @@
+openapi: 3.1.0
+info:
+  title: Squirtle Cart API
+  version: 1.0.0
+  description: |
+    One cart per user per store, kept in Redis (7-day TTL). A cart records intent only;
+    stock is promised when the order saga reserves it, so the stock check here is soft.
+servers:
+- url: http://localhost:8080
+  description: Through the gateway (the only public entry point)
+security:
+- bearer: []
+paths:
+  /v1/cart:
+    get:
+      operationId: getCart
+      summary: The cart, priced, with live availability per line
+      parameters:
+      - name: store_id
+        in: query
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Cart'
+    delete:
+      operationId: clearCart
+      summary: Empty the cart
+      parameters:
+      - name: store_id
+        in: query
+        required: true
+        schema:
+          type: string
+      responses:
+        '204':
+          description: Emptied
+  /v1/cart/items/{productID}:
+    put:
+      operationId: setCartItem
+      summary: Set a line's quantity (0 removes it)
+      parameters:
+      - name: productID
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: store_id
+        in: query
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - qty
+              properties:
+                qty:
+                  type: integer
+                  minimum: 0
+      responses:
+        '200':
+          description: Updated cart
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Cart'
+        '422':
+          description: unknown-product
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '409':
+          description: insufficient-stock; the problem carries `available`
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+components:
+  securitySchemes:
+    bearer:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT (EdDSA, issued by identity, verified by the gateway)
+  parameters:
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: Client-chosen key (a UUID). A retry with the same key and body replays the first response;
+        the same key with a different body is a 422, and a retry while the first is still running is a
+        409.
+      schema:
+        type: string
+        maxLength: 255
+  responses:
+    Problem:
+      description: Error (RFC 7807 problem details)
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+  schemas:
+    Problem:
+      type: object
+      required:
+      - type
+      - title
+      - status
+      properties:
+        type:
+          type: string
+          example: urn:squirtle:problem:insufficient-stock
+        title:
+          type: string
+        status:
+          type: integer
+        detail:
+          type: string
+        instance:
+          type: string
+        trace_id:
+          type: string
+          description: Look the request up in Jaeger
+        correlation_id:
+          type: string
+    Cart:
+      type: object
+      properties:
+        store_id:
+          type: string
+        item_count:
+          type: integer
+        subtotal_paise:
+          type: integer
+        mrp_total_paise:
+          type: integer
+        items:
+          type: array
+          items:
+            type: object
+            properties:
+              product_id:
+                type: string
+              name:
+                type: string
+              unit:
+                type: string
+              emoji:
+                type: string
+              price_paise:
+                type: integer
+              mrp_paise:
+                type: integer
+              qty:
+                type: integer
+              available:
+                type: integer
+              line_total_paise:
+                type: integer

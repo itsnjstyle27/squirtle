@@ -1,0 +1,439 @@
+openapi: 3.1.0
+info:
+  title: Squirtle Order API
+  version: 1.0.0
+  description: |
+    Orders and the checkout saga. POST /v1/orders answers 201 with status CREATED as soon as
+    the order is stored; the saga then reserves stock and opens a payment intent
+    asynchronously. Follow progress by polling the order or on the notification SSE stream.
+servers:
+- url: http://localhost:8080
+  description: Through the gateway (the only public entry point)
+security:
+- bearer: []
+paths:
+  /v1/orders:
+    get:
+      operationId: listMyOrders
+      summary: My orders, newest first
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  orders:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Order'
+    post:
+      operationId: placeOrder
+      summary: Place an order
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - store_id
+              - address_id
+              - items
+              properties:
+                store_id:
+                  type: string
+                address_id:
+                  type: string
+                  format: uuid
+                items:
+                  type: array
+                  minItems: 1
+                  items:
+                    type: object
+                    required:
+                    - product_id
+                    - qty
+                    properties:
+                      product_id:
+                        type: string
+                      qty:
+                        type: integer
+                        minimum: 1
+      responses:
+        '201':
+          description: Created (status CREATED)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Order'
+        '200':
+          description: Replay of an earlier request with the same Idempotency-Key
+        '400':
+          $ref: '#/components/responses/Problem'
+        '409':
+          description: Product unavailable or the address is served by another store
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '422':
+          description: Unknown address or outside every store's radius
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '503':
+          description: A dependency (identity, catalog, inventory) is unavailable
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+  /v1/orders/{id}:
+    get:
+      operationId: getOrder
+      summary: One order with items and status history
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Order'
+        '404':
+          $ref: '#/components/responses/Problem'
+  /v1/orders/{id}/cancel:
+    post:
+      operationId: cancelOrder
+      summary: Cancel before the bag is packed (stock released, refund if paid)
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        '200':
+          description: Cancelled
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Order'
+        '409':
+          description: Too late to cancel
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+  /v1/ops/orders:
+    get:
+      operationId: listOrders
+      summary: 'Staff: orders'
+      parameters:
+      - name: status
+        in: query
+        schema:
+          $ref: '#/components/schemas/OrderStatus'
+      - name: store_id
+        in: query
+        schema:
+          type: string
+      - name: limit
+        in: query
+        schema:
+          type: integer
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  orders:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Order'
+  /v1/ops/orders/{id}:
+    get:
+      operationId: getAnyOrder
+      summary: 'Staff: any order'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Order'
+        '404':
+          $ref: '#/components/responses/Problem'
+  /v1/ops/orders/stats:
+    get:
+      operationId: getOrderStats
+      summary: 'Staff: orders by saga state, pending saga tasks, payment circuit breaker state'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  by_status:
+                    type: object
+                    additionalProperties:
+                      type: integer
+                  pending_saga_tasks:
+                    type: integer
+                  payment_breaker:
+                    enum:
+                    - closed
+                    - half-open
+                    - open
+  /v1/ops/sagas:
+    get:
+      operationId: listStuckSagaTasks
+      summary: 'Staff: saga steps that keep failing (3+ attempts) or have waited over a minute'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  stuck_tasks:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/SagaTask'
+components:
+  securitySchemes:
+    bearer:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT (EdDSA, issued by identity, verified by the gateway)
+  parameters:
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: Client-chosen key (a UUID). A retry with the same key and body replays the first response;
+        the same key with a different body is a 422, and a retry while the first is still running is a
+        409.
+      schema:
+        type: string
+        maxLength: 255
+  responses:
+    Problem:
+      description: Error (RFC 7807 problem details)
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+  schemas:
+    Problem:
+      type: object
+      required:
+      - type
+      - title
+      - status
+      properties:
+        type:
+          type: string
+          example: urn:squirtle:problem:insufficient-stock
+        title:
+          type: string
+        status:
+          type: integer
+        detail:
+          type: string
+        instance:
+          type: string
+        trace_id:
+          type: string
+          description: Look the request up in Jaeger
+        correlation_id:
+          type: string
+    OrderStatus:
+      enum:
+      - CREATED
+      - STOCK_RESERVED
+      - PAYMENT_PENDING
+      - PAID
+      - PICKING
+      - PACKED
+      - RIDER_ASSIGNED
+      - OUT_FOR_DELIVERY
+      - DELIVERED
+      - PAYMENT_FAILED
+      - CANCELLED
+    Order:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        user_id:
+          type: string
+          format: uuid
+        customer_name:
+          type: string
+        status:
+          $ref: '#/components/schemas/OrderStatus'
+        store:
+          type: object
+          properties:
+            id:
+              type: string
+            name:
+              type: string
+            lat:
+              type: number
+            lng:
+              type: number
+        address:
+          type: object
+          properties:
+            label:
+              type: string
+            line:
+              type: string
+            lat:
+              type: number
+            lng:
+              type: number
+        subtotal_paise:
+          type: integer
+        delivery_fee_paise:
+          type: integer
+          description: 0 at or above a 199 rupee subtotal, else 25 rupees
+        total_paise:
+          type: integer
+        refunded_paise:
+          type: integer
+        payment_intent_id:
+          type:
+          - string
+          - 'null'
+        payment_due_at:
+          type:
+          - string
+          - 'null'
+          format: date-time
+        eta_minutes:
+          type: integer
+        rider:
+          type:
+          - object
+          - 'null'
+          properties:
+            id:
+              type: string
+            name:
+              type: string
+            phone:
+              type: string
+        cancel_reason:
+          type:
+          - string
+          - 'null'
+        trace_id:
+          type:
+          - string
+          - 'null'
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+        items:
+          type: array
+          items:
+            type: object
+            properties:
+              product_id:
+                type: string
+              name:
+                type: string
+              unit:
+                type: string
+              emoji:
+                type: string
+              unit_price_paise:
+                type: integer
+              qty:
+                type: integer
+              picked_qty:
+                type:
+                - integer
+                - 'null'
+        history:
+          type: array
+          items:
+            type: object
+            properties:
+              from:
+                oneOf:
+                - $ref: '#/components/schemas/OrderStatus'
+                - type: 'null'
+              to:
+                $ref: '#/components/schemas/OrderStatus'
+              reason:
+                type: string
+              at:
+                type: string
+                format: date-time
+    SagaTask:
+      type: object
+      properties:
+        id:
+          type: integer
+        order_id:
+          type: string
+          format: uuid
+        kind:
+          enum:
+          - reserve_stock
+          - create_payment_intent
+          - cancel_payment_intent
+          - confirm_hold
+          - commit_hold
+          - release_hold
+          - refund
+        attempts:
+          type: integer
+        last_error:
+          type:
+          - string
+          - 'null'
+        next_attempt_at:
+          type: string
+          format: date-time
+        order_status:
+          $ref: '#/components/schemas/OrderStatus'
+        created_at:
+          type: string
+          format: date-time
+        trace_id:
+          type:
+          - string
+          - 'null'

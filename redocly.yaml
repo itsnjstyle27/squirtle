@@ -1,0 +1,8 @@
+# Lint config for services/*/openapi.yaml (`make lint-api`).
+extends:
+  - recommended
+rules:
+  info-license: off            # not a published API
+  no-server-example.com: off   # localhost is the real server here
+  no-unused-components: off    # every spec carries the same Problem/Idempotency-Key components
+  operation-4xx-response: off  # every route can also get the gateway's 401/403/429 problem responses

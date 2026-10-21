@@ -1,0 +1,200 @@
+openapi: 3.1.0
+info:
+  title: Squirtle Payment API
+  version: 1.0.0
+  description: |
+    Sandbox payments. These endpoints back the mock payment page; the provider answers
+    asynchronously with HMAC-signed webhooks, delivered twice on purpose to prove the
+    handler is idempotent. Intents, cancels and refunds for the saga go over gRPC
+    (squirtle.payment.v1).
+servers:
+- url: http://localhost:8080
+  description: Through the gateway (the only public entry point)
+security:
+- bearer: []
+paths:
+  /v1/payments/{id}:
+    get:
+      operationId: getPaymentIntent
+      summary: A payment intent (owner only)
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Intent'
+        '404':
+          $ref: '#/components/responses/Problem'
+  /v1/payments/{id}/simulate:
+    post:
+      operationId: simulatePayment
+      summary: The mock checkout button
+      description: success and fail make the provider send a webhook after about 1.5s; timeout sends nothing,
+        so the order's payment deadline cancels it.
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - outcome
+              properties:
+                outcome:
+                  enum:
+                  - success
+                  - fail
+                  - timeout
+      responses:
+        '202':
+          description: Accepted
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  intent:
+                    $ref: '#/components/schemas/Intent'
+                  outcome:
+                    type: string
+        '409':
+          description: Not payable (cancelled, failed or already paid)
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+  /v1/ops/payments/totals:
+    get:
+      operationId: getPaymentTotals
+      summary: 'Staff: money invariants'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  by_status:
+                    type: object
+                    additionalProperties:
+                      type: integer
+                  captured_paise:
+                    type: integer
+                  total_refunded_paise:
+                    type: integer
+                  intents_charged_twice:
+                    type: integer
+                    description: Must be 0
+                  over_refunded:
+                    type: integer
+                    description: Must be 0
+                  webhooks_seen:
+                    type: integer
+                  webhooks_not_applied:
+                    type: integer
+                    description: Stale or duplicate deliveries that changed nothing
+components:
+  securitySchemes:
+    bearer:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT (EdDSA, issued by identity, verified by the gateway)
+  parameters:
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: Client-chosen key (a UUID). A retry with the same key and body replays the first response;
+        the same key with a different body is a 422, and a retry while the first is still running is a
+        409.
+      schema:
+        type: string
+        maxLength: 255
+  responses:
+    Problem:
+      description: Error (RFC 7807 problem details)
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+  schemas:
+    Problem:
+      type: object
+      required:
+      - type
+      - title
+      - status
+      properties:
+        type:
+          type: string
+          example: urn:squirtle:problem:insufficient-stock
+        title:
+          type: string
+        status:
+          type: integer
+        detail:
+          type: string
+        instance:
+          type: string
+        trace_id:
+          type: string
+          description: Look the request up in Jaeger
+        correlation_id:
+          type: string
+    Intent:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        order_id:
+          type: string
+          format: uuid
+        user_id:
+          type: string
+          format: uuid
+        amount_paise:
+          type: integer
+        status:
+          enum:
+          - REQUIRES_PAYMENT
+          - SUCCEEDED
+          - FAILED
+          - CANCELLED
+        failure_reason:
+          type:
+          - string
+          - 'null'
+        psp_reference:
+          type:
+          - string
+          - 'null'
+        simulated_outcome:
+          type:
+          - string
+          - 'null'
+        refunded_paise:
+          type: integer
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time

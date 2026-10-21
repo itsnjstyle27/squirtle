@@ -16,7 +16,11 @@ BUF_VERSION           := v1.74.0
 # the race detector needs cgo, which a plain Windows Go install lacks).
 GOTESTFLAGS ?=
 
-.PHONY: help up down nuke ps logs seed test test-int e2e load lint lint-go fmt proto tidy tools console
+PYTHON ?= python3
+# The load test's 2,000 virtual users share one IP, so per-IP limits are lifted for it.
+LOAD_LIMITS := RATE_LIMIT_ANON_RPS=100000 RATE_LIMIT_ANON_BURST=100000 RATE_LIMIT_USER_RPS=1000                RATE_LIMIT_USER_BURST=1000 RATE_LIMIT_AUTH_PER_MIN=10000000 RATE_LIMIT_AUTH_BURST=100000
+
+.PHONY: help up down nuke ps logs seed test test-int e2e load chaos reconcile smoke lint lint-go lint-web lint-api fmt proto tidy tools console
 
 help: ## List targets
 	@grep -hE '^[a-zA-Z0-9_-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "} {printf "  \033[36m%-9s\033[0m %s\n", $$1, $$2}'
@@ -41,8 +45,9 @@ logs: ## Follow logs: make logs s="order payment"
 console: ## Start Redpanda Console on :8081 to browse topics
 	$(COMPOSE) --profile tools up -d redpanda-console
 
-seed: ## Load stores, catalog and stock (phase 1)
-	@echo "seed: nothing to seed yet; catalog and inventory arrive in phase 1"
+seed: ## Reset stock to seed levels (catalog, stores and riders seed on first start)
+	$(COMPOSE) exec -T -e PGPASSWORD=$${DB_PASSWORD_INVENTORY:-inventory_dev} postgres 		psql -q -v ON_ERROR_STOP=1 -h localhost -U inventory -d inventory -f - < deploy/seed/reset-stock.sql
+	@echo "stock reset to seed levels"
 
 # ---------------------------------------------------------------- tests ----
 
@@ -52,18 +57,37 @@ test: ## Unit tests for every Go module
 test-int: ## Integration tests with Testcontainers (needs Docker)
 	@for m in $(GO_MODULES); do echo "==> $$m"; (cd $$m && go test -tags=integration -count=1 -timeout 10m $(GOTESTFLAGS) ./...) || exit 1; done
 
-e2e: ## Playwright end-to-end suite (phase 4)
-	@echo "e2e: the Playwright suite lands in phase 4 (tests/e2e)"
+e2e: ## Playwright: browse -> cart -> pay -> pick -> pack -> assign -> deliver (needs `make up`)
+	cd tests/e2e && npm ci --no-audit --no-fund && npx playwright install chromium && npx playwright test
 
-load: ## k6 load tests (phase 4)
-	@echo "load: the k6 scenarios land in phase 4 (tests/k6)"
+load: ## k6: 2,000 users race for 20 low-stock SKUs (zero oversell)
+	$(LOAD_LIMITS) $(COMPOSE) up -d --wait gateway
+	mkdir -p tests/k6/results
+	$(LOAD_LIMITS) $(COMPOSE) --profile load run --rm k6 || (status=$$?; $(COMPOSE) up -d --wait gateway; exit $$status)
+	$(COMPOSE) up -d --wait gateway
+
+chaos: ## Kill payment mid-checkout (fast timers), then a poison message into the DLQ
+	$(PYTHON) tests/chaos/kill_payment.py --fast
+	$(PYTHON) tests/chaos/poison_message.py
+
+reconcile: ## Check invariants: holds balance, stock, riders, money
+	$(PYTHON) tests/reconcile/reconcile.py
+
+smoke: ## API-level checkout scenarios through the gateway, to DELIVERED
+	$(PYTHON) tests/smoke/checkout.py --full
 
 # ------------------------------------------------------------ code hygiene ----
 
-lint: lint-go ## Run every linter (eslint/prettier join with the web apps)
+lint: lint-go lint-web lint-api ## Run every linter (golangci-lint, eslint, tsc, OpenAPI)
 
 lint-go:
 	@./scripts/lint-go.sh
+
+lint-web:
+	@for app in customer ops; do echo "==> web/$$app"; (cd web/$$app && npm run lint && npx tsc --noEmit) || exit 1; done
+
+lint-api:
+	@npx --yes @redocly/cli@2 lint services/*/openapi.yaml --format=summary
 
 fmt: ## Format Go code (gofumpt + goimports via golangci-lint)
 	@for m in $(GO_MODULES); do (cd $$m && golangci-lint fmt ./...) || exit 1; done

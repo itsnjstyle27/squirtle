@@ -187,7 +187,9 @@ services:
       FULFILMENT_URL: http://fulfilment:8080
       NOTIFICATION_URL: http://notification:8080
       RATE_LIMIT_ANON_RPS: ${RATE_LIMIT_ANON_RPS:-30}
+      RATE_LIMIT_ANON_BURST: ${RATE_LIMIT_ANON_BURST:-60}
       RATE_LIMIT_USER_RPS: ${RATE_LIMIT_USER_RPS:-20}
+      RATE_LIMIT_USER_BURST: ${RATE_LIMIT_USER_BURST:-40}
       RATE_LIMIT_AUTH_PER_MIN: ${RATE_LIMIT_AUTH_PER_MIN:-20}
       RATE_LIMIT_AUTH_BURST: ${RATE_LIMIT_AUTH_BURST:-10}
     ports: ["${GATEWAY_PORT:-8080}:8080"]
@@ -297,6 +299,43 @@ services:
     depends_on:
       postgres: { condition: service_healthy }
       redpanda-init: { condition: service_completed_successfully }
+
+  # ---------------------------------------------------------------- web ----
+
+  customer:
+    build:
+      context: ..
+      dockerfile: deploy/docker/web.Dockerfile
+      args: { APP: customer }
+    image: squirtle/customer:dev
+    restart: unless-stopped
+    ports: ["${CUSTOMER_PORT:-3000}:3000"]
+    depends_on:
+      gateway: { condition: service_healthy }
+
+  ops:
+    build:
+      context: ..
+      dockerfile: deploy/docker/web.Dockerfile
+      args: { APP: ops }
+    image: squirtle/ops:dev
+    restart: unless-stopped
+    ports: ["${OPS_PORT:-3001}:3000"]
+    depends_on:
+      gateway: { condition: service_healthy }
+
+  # ------------------------------------------------------------- tests ----
+
+  # k6 runs inside the compose network: `make load`
+  k6:
+    profiles: [load]
+    image: grafana/k6:1.8.2
+    environment:
+      GATEWAY: http://gateway:8080
+      VUS: ${K6_VUS:-2000}
+      LOGIN_WINDOW_S: ${K6_LOGIN_WINDOW_S:-120}
+    volumes: ["../tests/k6:/scripts"]
+    command: ["run", "--summary-export=/scripts/results/summary.json", "/scripts/race.js"]
 
 volumes:
   postgres:

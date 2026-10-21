@@ -1,0 +1,280 @@
+openapi: 3.1.0
+info:
+  title: Squirtle Identity API
+  version: 1.0.0
+  description: |
+    Email + OTP sign-in (delivery is mocked; with OTP_DEV_EXPOSE the code is returned),
+    JWT issuing, profile and delivery addresses. The gateway verifies tokens against
+    /.well-known/jwks.json and forwards X-User-ID / X-User-Role to services.
+servers:
+- url: http://localhost:8080
+  description: Through the gateway (the only public entry point)
+security:
+- bearer: []
+paths:
+  /v1/auth/otp:
+    post:
+      operationId: requestOtp
+      summary: Send a one-time code
+      description: One code per 20s per email; a code expires after 5 minutes or 5 wrong attempts.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - email
+              properties:
+                email:
+                  type: string
+                  format: email
+      responses:
+        '200':
+          description: Code sent
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  sent:
+                    type: boolean
+                  expires_in:
+                    type: integer
+                  dev_code:
+                    type: string
+                    description: Only when OTP_DEV_EXPOSE=true
+        '400':
+          $ref: '#/components/responses/Problem'
+        '429':
+          $ref: '#/components/responses/Problem'
+  /v1/auth/verify:
+    post:
+      operationId: verifyOtp
+      summary: Exchange the code for an access token
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - email
+              - code
+              properties:
+                email:
+                  type: string
+                code:
+                  type: string
+      responses:
+        '200':
+          description: Signed in
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  access_token:
+                    type: string
+                  token_type:
+                    const: Bearer
+                  expires_in:
+                    type: integer
+                  user:
+                    $ref: '#/components/schemas/User'
+        '401':
+          $ref: '#/components/responses/Problem'
+        '429':
+          $ref: '#/components/responses/Problem'
+  /.well-known/jwks.json:
+    get:
+      operationId: getJwks
+      summary: Public signing keys (Ed25519, JWK set)
+      security: []
+      responses:
+        '200':
+          description: OK
+  /v1/me:
+    get:
+      operationId: getMe
+      summary: Current user
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+    patch:
+      operationId: updateMe
+      summary: Update display name
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - name
+              properties:
+                name:
+                  type: string
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+        '400':
+          $ref: '#/components/responses/Problem'
+  /v1/me/addresses:
+    get:
+      operationId: listAddresses
+      summary: Saved addresses
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  addresses:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Address'
+    post:
+      operationId: createAddress
+      summary: Save an address
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - label
+              - line
+              - lat
+              - lng
+              properties:
+                label:
+                  type: string
+                line:
+                  type: string
+                lat:
+                  type: number
+                lng:
+                  type: number
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Address'
+        '400':
+          $ref: '#/components/responses/Problem'
+  /v1/me/addresses/{id}:
+    delete:
+      operationId: deleteAddress
+      summary: Delete an address
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        '204':
+          description: Deleted
+        '404':
+          $ref: '#/components/responses/Problem'
+components:
+  securitySchemes:
+    bearer:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT (EdDSA, issued by identity, verified by the gateway)
+  parameters:
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: Client-chosen key (a UUID). A retry with the same key and body replays the first response;
+        the same key with a different body is a 422, and a retry while the first is still running is a
+        409.
+      schema:
+        type: string
+        maxLength: 255
+  responses:
+    Problem:
+      description: Error (RFC 7807 problem details)
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+  schemas:
+    Problem:
+      type: object
+      required:
+      - type
+      - title
+      - status
+      properties:
+        type:
+          type: string
+          example: urn:squirtle:problem:insufficient-stock
+        title:
+          type: string
+        status:
+          type: integer
+        detail:
+          type: string
+        instance:
+          type: string
+        trace_id:
+          type: string
+          description: Look the request up in Jaeger
+        correlation_id:
+          type: string
+    User:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        email:
+          type: string
+        name:
+          type: string
+        role:
+          enum:
+          - customer
+          - staff
+        created_at:
+          type: string
+          format: date-time
+    Address:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        label:
+          type: string
+        line:
+          type: string
+        lat:
+          type: number
+        lng:
+          type: number
+        created_at:
+          type: string
+          format: date-time

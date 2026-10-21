@@ -62,6 +62,52 @@ jobs:
       - name: integration tests (Testcontainers)
         run: go test -tags=integration -race -count=1 -timeout 10m ./...
 
+  web:
+    name: web (${{ matrix.app }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        app: [customer, ops]
+    defaults:
+      run:
+        working-directory: web/${{ matrix.app }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/${{ matrix.app }}/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      - run: npm run lint
+      - run: npx next typegen && npx tsc --noEmit
+      - run: npm run build
+
+  contracts:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.work
+      - name: install buf and protoc plugins
+        run: |
+          go install github.com/bufbuild/buf/cmd/buf@v1.74.0
+          go install google.golang.org/protobuf/cmd/protoc-gen-go@v1.36.12
+          go install google.golang.org/grpc/cmd/protoc-gen-go-grpc@v1.6.2
+      - name: lint protos
+        working-directory: contracts
+        run: buf lint
+      - name: generated code is up to date
+        working-directory: contracts
+        run: buf generate && git diff --exit-code -- gen/go
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - name: OpenAPI specs are valid
+        run: npx --yes @redocly/cli@2 lint services/*/openapi.yaml --format=summary
+
   deploy-config:
     runs-on: ubuntu-latest
     steps:
@@ -70,6 +116,28 @@ jobs:
         run: docker compose -f deploy/compose.yaml config --quiet
       - name: shellcheck
         run: shellcheck deploy/postgres/init/*.sh deploy/redpanda/*.sh scripts/*.sh
+      - name: dashboards are generated from scripts/gen_dashboard.py
+        run: python3 scripts/gen_dashboard.py && git diff --exit-code -- deploy/grafana/dashboards
+
+  web-images:
+    name: image (${{ matrix.app }})
+    needs: web
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        app: [customer, ops]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: deploy/docker/web.Dockerfile
+          build-args: APP=${{ matrix.app }}
+          tags: squirtle/${{ matrix.app }}:ci
+          push: false
+          cache-from: type=gha,scope=web-${{ matrix.app }}
+          cache-to: type=gha,mode=max,scope=web-${{ matrix.app }}
 
   images:
     name: image (${{ matrix.service }})

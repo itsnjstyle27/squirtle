@@ -17,10 +17,17 @@ import (
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/health"
 	healthpb "google.golang.org/grpc/health/grpc_health_v1"
+	"google.golang.org/grpc/resolver/dns"
 	"google.golang.org/grpc/status"
 
 	"github.com/itsnjstyle27/squirtle/pkg/backoff"
 )
+
+// When a dependency's container is recreated it usually gets a new IP. gRPC
+// re-resolves DNS after a connection failure, but by default at most every
+// 30s, so callers would keep dialling the dead address for up to half a
+// minute. Two seconds keeps recovery fast without hammering the resolver.
+func init() { dns.SetMinResolutionInterval(2 * time.Second) }
 
 // NewServer returns a server with tracing, metrics, panic recovery and the
 // standard health service registered.

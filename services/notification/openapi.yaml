@@ -1,0 +1,144 @@
+openapi: 3.1.0
+info:
+  title: Squirtle Notification API
+  version: 1.0.0
+  description: |
+    Live updates as Server-Sent Events. Each message is `event: <EventType>` with the
+    domain event's payload as `data`. Customers get events about their own orders, staff
+    get one store's events. Send Last-Event-ID when reconnecting to replay what was missed
+    (customer stream, last hour). Browsers read the stream with fetch, because EventSource
+    cannot send an Authorization header.
+servers:
+- url: http://localhost:8080
+  description: Through the gateway (the only public entry point)
+security:
+- bearer: []
+paths:
+  /v1/events/stream:
+    get:
+      operationId: streamMyEvents
+      summary: Customer stream (SSE)
+      parameters:
+      - name: Last-Event-ID
+        in: header
+        schema:
+          type: string
+      responses:
+        '200':
+          description: An event stream
+          content:
+            text/event-stream:
+              schema:
+                type: string
+  /v1/ops/events/stream:
+    get:
+      operationId: streamStoreEvents
+      summary: Staff stream for one store (SSE)
+      parameters:
+      - name: store_id
+        in: query
+        schema:
+          type: string
+      responses:
+        '200':
+          description: An event stream
+          content:
+            text/event-stream:
+              schema:
+                type: string
+  /v1/ops/dlq:
+    get:
+      operationId: listDeadLetters
+      summary: 'Staff: dead-lettered messages from every consumer group'
+      parameters:
+      - name: limit
+        in: query
+        schema:
+          type: integer
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  total:
+                    type: integer
+                  dead_letters:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id:
+                          type: integer
+                        consumer_group:
+                          type: string
+                        original_topic:
+                          type: string
+                        original_partition:
+                          type: integer
+                        original_offset:
+                          type: integer
+                        key:
+                          type: string
+                        value:
+                          type: string
+                        error:
+                          type: string
+                        attempts:
+                          type: integer
+                        failed_at:
+                          type: string
+                          format: date-time
+                        received_at:
+                          type: string
+                          format: date-time
+components:
+  securitySchemes:
+    bearer:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT (EdDSA, issued by identity, verified by the gateway)
+  parameters:
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: Client-chosen key (a UUID). A retry with the same key and body replays the first response;
+        the same key with a different body is a 422, and a retry while the first is still running is a
+        409.
+      schema:
+        type: string
+        maxLength: 255
+  responses:
+    Problem:
+      description: Error (RFC 7807 problem details)
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+  schemas:
+    Problem:
+      type: object
+      required:
+      - type
+      - title
+      - status
+      properties:
+        type:
+          type: string
+          example: urn:squirtle:problem:insufficient-stock
+        title:
+          type: string
+        status:
+          type: integer
+        detail:
+          type: string
+        instance:
+          type: string
+        trace_id:
+          type: string
+          description: Look the request up in Jaeger
+        correlation_id:
+          type: string

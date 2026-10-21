@@ -1,0 +1,309 @@
+openapi: 3.1.0
+info:
+  title: Squirtle Fulfilment API
+  version: 1.0.0
+  description: |
+    Staff only: the store's pick queue, its rider pool and deliveries. A rider is assigned
+    with a compare-and-set, backed by a unique index, so a rider can never hold two active
+    orders.
+servers:
+- url: http://localhost:8080
+  description: Through the gateway (the only public entry point)
+security:
+- bearer: []
+paths:
+  /v1/ops/picks:
+    get:
+      operationId: listPicks
+      summary: Active pick tasks for a store
+      parameters:
+      - name: store_id
+        in: query
+        schema:
+          type: string
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  picks:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/PickTask'
+  /v1/ops/picks/{orderID}:
+    get:
+      operationId: getPick
+      summary: One pick task
+      parameters:
+      - name: orderID
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PickTask'
+        '404':
+          $ref: '#/components/responses/Problem'
+  /v1/ops/picks/{orderID}/start:
+    post:
+      operationId: startPick
+      summary: QUEUED to PICKING
+      parameters:
+      - name: orderID
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        '200':
+          description: OK
+        '409':
+          $ref: '#/components/responses/Problem'
+  /v1/ops/picks/{orderID}/items/{productID}:
+    post:
+      operationId: markPickItem
+      summary: Record how many units were found (0 means missing)
+      parameters:
+      - name: orderID
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: productID
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - picked_qty
+              properties:
+                picked_qty:
+                  type: integer
+                  minimum: 0
+      responses:
+        '200':
+          description: OK
+        '409':
+          $ref: '#/components/responses/Problem'
+  /v1/ops/picks/{orderID}/complete:
+    post:
+      operationId: completePick
+      summary: PICKING to PICKED (publishes OrderPicked; the saga refunds missing items)
+      parameters:
+      - name: orderID
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        '200':
+          description: OK
+        '409':
+          $ref: '#/components/responses/Problem'
+  /v1/ops/picks/{orderID}/pack:
+    post:
+      operationId: packOrder
+      summary: PICKED to PACKED (publishes OrderPacked; a rider gets assigned)
+      parameters:
+      - name: orderID
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        '200':
+          description: OK
+        '409':
+          $ref: '#/components/responses/Problem'
+  /v1/ops/riders:
+    get:
+      operationId: listRiders
+      summary: Riders and where they are
+      parameters:
+      - name: store_id
+        in: query
+        schema:
+          type: string
+      responses:
+        '200':
+          description: OK
+  /v1/ops/riders/check:
+    get:
+      operationId: checkRiders
+      summary: Rider invariants (no rider on two active orders)
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                  violations:
+                    type: array
+                    items:
+                      type: object
+  /v1/ops/deliveries:
+    get:
+      operationId: listDeliveries
+      summary: Active deliveries
+      parameters:
+      - name: store_id
+        in: query
+        schema:
+          type: string
+      responses:
+        '200':
+          description: OK
+  /v1/ops/deliveries/{orderID}/start:
+    post:
+      operationId: startDelivery
+      summary: The rider leaves the store (publishes DeliveryStarted)
+      parameters:
+      - name: orderID
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        '200':
+          description: OK
+        '409':
+          $ref: '#/components/responses/Problem'
+  /v1/ops/deliveries/{orderID}/deliver:
+    post:
+      operationId: markDelivered
+      summary: Handed over (publishes OrderDelivered; the rider is free again)
+      parameters:
+      - name: orderID
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        '200':
+          description: OK
+        '409':
+          $ref: '#/components/responses/Problem'
+components:
+  securitySchemes:
+    bearer:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT (EdDSA, issued by identity, verified by the gateway)
+  parameters:
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: Client-chosen key (a UUID). A retry with the same key and body replays the first response;
+        the same key with a different body is a 422, and a retry while the first is still running is a
+        409.
+      schema:
+        type: string
+        maxLength: 255
+  responses:
+    Problem:
+      description: Error (RFC 7807 problem details)
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+  schemas:
+    Problem:
+      type: object
+      required:
+      - type
+      - title
+      - status
+      properties:
+        type:
+          type: string
+          example: urn:squirtle:problem:insufficient-stock
+        title:
+          type: string
+        status:
+          type: integer
+        detail:
+          type: string
+        instance:
+          type: string
+        trace_id:
+          type: string
+          description: Look the request up in Jaeger
+        correlation_id:
+          type: string
+    PickTask:
+      type: object
+      properties:
+        order_id:
+          type: string
+          format: uuid
+        store_id:
+          type: string
+        status:
+          enum:
+          - QUEUED
+          - PICKING
+          - PICKED
+          - PACKED
+          - CANCELLED
+        customer_name:
+          type: string
+        items:
+          type: array
+          items:
+            type: object
+            properties:
+              product_id:
+                type: string
+              name:
+                type: string
+              unit:
+                type: string
+              emoji:
+                type: string
+              qty:
+                type: integer
+              picked_qty:
+                type:
+                - integer
+                - 'null'
+        delivery:
+          type:
+          - object
+          - 'null'
+          properties:
+            status:
+              enum:
+              - ASSIGNED
+              - OUT_FOR_DELIVERY
+              - DELIVERED
+              - CANCELLED
+            rider_id:
+              type: string
+            rider_name:
+              type: string

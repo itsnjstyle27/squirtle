@@ -116,8 +116,8 @@ export function SystemView() {
               <Stat label="Released" value={holds.data.stats.released} />
               <Stat label="Captured" value={rupees(payments.data.captured_paise)} />
               <Stat label="Refunded" value={rupees(payments.data.refunded_paise)} />
-              <Stat label="Webhooks seen" value={payments.data.webhooks_seen} />
-              <Stat label="Duplicates ignored" value={payments.data.webhooks_not_applied} />
+              <Stat label="Webhook events" value={payments.data.webhooks_seen} />
+              <Stat label="Stale webhooks ignored" value={payments.data.webhooks_not_applied} />
               <Stat label="Charged twice" value={payments.data.intents_charged_twice} bad={payments.data.intents_charged_twice > 0} />
             </div>
           ) : (
