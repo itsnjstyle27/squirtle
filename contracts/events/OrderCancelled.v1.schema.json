@@ -1,0 +1,56 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://squirtle.local/contracts/events/OrderCancelled.v1.schema.json",
+  "title": "OrderCancelled v1",
+  "description": "The order ended without delivery (cancelled or payment failed). Producer: order.",
+  "type": "object",
+  "required": [
+    "order_id",
+    "user_id",
+    "store_id",
+    "reason",
+    "previous_status",
+    "final_status"
+  ],
+  "properties": {
+    "order_id": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "user_id": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "store_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "reason": {
+      "type": "string",
+      "minLength": 1
+    },
+    "previous_status": {
+      "type": "string",
+      "enum": [
+        "CREATED",
+        "STOCK_RESERVED",
+        "PAYMENT_PENDING",
+        "PAID",
+        "PICKING",
+        "PACKED",
+        "RIDER_ASSIGNED",
+        "OUT_FOR_DELIVERY",
+        "DELIVERED",
+        "PAYMENT_FAILED",
+        "CANCELLED"
+      ]
+    },
+    "final_status": {
+      "type": "string",
+      "enum": [
+        "CANCELLED",
+        "PAYMENT_FAILED"
+      ]
+    }
+  }
+}

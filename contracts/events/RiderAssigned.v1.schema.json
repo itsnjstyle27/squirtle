@@ -1,0 +1,42 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://squirtle.local/contracts/events/RiderAssigned.v1.schema.json",
+  "title": "RiderAssigned v1",
+  "description": "A rider holds the lease for this order. Producer: fulfilment.",
+  "type": "object",
+  "required": [
+    "order_id",
+    "store_id",
+    "rider"
+  ],
+  "properties": {
+    "order_id": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "store_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "rider": {
+      "type": "object",
+      "required": [
+        "id",
+        "name"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "phone": {
+          "type": "string"
+        }
+      }
+    }
+  }
+}

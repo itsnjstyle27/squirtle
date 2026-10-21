@@ -166,9 +166,21 @@
   box-shadow: 0 0 0 6px color-mix(in oklch, var(--pin, var(--primary)) 25%, transparent);
 }
 .sq-pin-emoji {
-  font-size: 22px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 9999px;
+  background: white;
+  border: 2px solid var(--primary);
+  font-size: 20px;
   line-height: 1;
-  filter: drop-shadow(0 3px 4px rgb(0 0 0 / 0.35));
+  box-shadow: 0 4px 12px rgb(0 0 0 / 0.3);
+}
+/* The rider marker glides between GPS pings instead of jumping. */
+.leaflet-marker-icon.sq-moving {
+  transition: transform 0.95s linear;
 }
 .leaflet-container {
   font-family: inherit;

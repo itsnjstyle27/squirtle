@@ -1,0 +1,97 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://squirtle.local/contracts/events/OrderCreated.v1.schema.json",
+  "title": "OrderCreated v1",
+  "description": "Order accepted with priced lines; the saga starts. Producer: order.",
+  "type": "object",
+  "required": [
+    "order_id",
+    "user_id",
+    "store_id",
+    "items",
+    "subtotal_paise",
+    "delivery_fee_paise",
+    "total_paise",
+    "address"
+  ],
+  "properties": {
+    "order_id": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "user_id": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "store_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "items": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": [
+          "product_id",
+          "name",
+          "qty",
+          "unit_price_paise"
+        ],
+        "properties": {
+          "product_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "qty": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "unit_price_paise": {
+            "type": "integer",
+            "minimum": 1
+          }
+        }
+      }
+    },
+    "subtotal_paise": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "delivery_fee_paise": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "total_paise": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "address": {
+      "type": "object",
+      "required": [
+        "line",
+        "lat",
+        "lng"
+      ],
+      "properties": {
+        "label": {
+          "type": "string"
+        },
+        "line": {
+          "type": "string",
+          "minLength": 1
+        },
+        "lat": {
+          "type": "number"
+        },
+        "lng": {
+          "type": "number"
+        }
+      }
+    }
+  }
+}

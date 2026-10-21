@@ -10,6 +10,7 @@ import { ApiError } from "@/lib/api";
 import { AuthProvider } from "@/lib/auth";
 import { LocationProvider } from "@/lib/location";
 import { CartProvider } from "@/lib/cart";
+import { LiveProvider } from "@/lib/live";
 
 function makeClient() {
   return new QueryClient({
@@ -42,7 +43,9 @@ export function Providers({ children }: { children: ReactNode }) {
         <TooltipProvider delayDuration={300}>
           <AuthProvider>
             <LocationProvider>
-              <CartProvider>{children}</CartProvider>
+              <CartProvider>
+                <LiveProvider path="/v1/events/stream">{children}</LiveProvider>
+              </CartProvider>
             </LocationProvider>
           </AuthProvider>
         </TooltipProvider>

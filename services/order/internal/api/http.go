@@ -1,0 +1,307 @@
+// Package api is the order service's REST API: placing, reading and
+// cancelling orders, plus read-only views for the ops console.
+package api
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"go.opentelemetry.io/otel/trace"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+
+	catalogv1 "github.com/itsnjstyle27/squirtle/contracts/gen/go/squirtle/catalog/v1"
+	identityv1 "github.com/itsnjstyle27/squirtle/contracts/gen/go/squirtle/identity/v1"
+	inventoryv1 "github.com/itsnjstyle27/squirtle/contracts/gen/go/squirtle/inventory/v1"
+	"github.com/itsnjstyle27/squirtle/pkg/httpx"
+	"github.com/itsnjstyle27/squirtle/pkg/idempotency"
+	"github.com/itsnjstyle27/squirtle/pkg/problem"
+	"github.com/itsnjstyle27/squirtle/services/order/internal/domain"
+	"github.com/itsnjstyle27/squirtle/services/order/internal/saga"
+	"github.com/itsnjstyle27/squirtle/services/order/internal/store"
+)
+
+// HTTP serves the REST API.
+type HTTP struct {
+	Store     *store.Store
+	Saga      *saga.Saga
+	Identity  identityv1.IdentityServiceClient
+	Catalog   catalogv1.CatalogServiceClient
+	Inventory inventoryv1.InventoryServiceClient
+	Idem      idempotency.Store
+	Breaker   func() string
+	Log       *slog.Logger
+}
+
+// Routes registers the endpoints.
+func (h *HTTP) Routes(r chi.Router) {
+	r.Group(func(r chi.Router) {
+		r.Use(httpx.RequireUser)
+		r.With(idempotency.Middleware(idempotency.Options{Store: h.Idem, Logger: h.Log})).Post("/v1/orders", h.create)
+		r.Get("/v1/orders", h.list)
+		r.Get("/v1/orders/{id}", h.get)
+		r.Post("/v1/orders/{id}/cancel", h.cancel)
+	})
+	r.Route("/v1/ops", func(r chi.Router) {
+		r.Use(httpx.RequireRole(httpx.RoleStaff))
+		r.Get("/orders", h.opsList)
+		r.Get("/orders/stats", h.opsStats)
+		r.Get("/orders/{id}", h.opsGet)
+		r.Get("/sagas", h.opsSagas)
+	})
+}
+
+type createRequest struct {
+	StoreID   string `json:"store_id"`
+	AddressID string `json:"address_id"`
+	Items     []struct {
+		ProductID string `json:"product_id"`
+		Qty       int    `json:"qty"`
+	} `json:"items"`
+}
+
+// create places an order. It makes three synchronous calls, because the
+// customer is waiting and every answer is needed now: identity (whose
+// address?), inventory (which store serves it?), catalog (current prices).
+// Stock is reserved asynchronously by the saga right after.
+func (h *HTTP) create(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	user := httpx.UserFrom(ctx)
+	var in createRequest
+	if !httpx.DecodeJSON(w, r, &in) {
+		return
+	}
+	qty := map[string]int{}
+	var ids []string
+	for _, it := range in.Items {
+		if it.ProductID == "" || it.Qty <= 0 || it.Qty > domain.MaxQtyPerLine {
+			problem.Write(w, r, problem.Validation(problem.FieldError{Field: "items", Message: "each item needs a product_id and a qty between 1 and 20"}))
+			return
+		}
+		if _, dup := qty[it.ProductID]; !dup {
+			ids = append(ids, it.ProductID)
+		}
+		qty[it.ProductID] += it.Qty
+	}
+	switch {
+	case in.StoreID == "" || in.AddressID == "":
+		problem.Write(w, r, problem.Validation(problem.FieldError{Field: "store_id,address_id", Message: "required"}))
+		return
+	case len(ids) == 0 || len(ids) > domain.MaxLines:
+		problem.Write(w, r, problem.Validation(problem.FieldError{Field: "items", Message: "an order needs 1-30 different products"}))
+		return
+	}
+
+	addr, err := h.Identity.GetAddress(ctx, &identityv1.GetAddressRequest{UserId: user.ID, AddressId: in.AddressID})
+	if status.Code(err) == codes.NotFound {
+		problem.Write(w, r, problem.New(http.StatusUnprocessableEntity, "unknown delivery address").WithType("unknown-address"))
+		return
+	}
+	if err != nil {
+		h.upstream(w, r, "identity", err)
+		return
+	}
+	a := addr.GetAddress()
+
+	svc, err := h.Inventory.FindStore(ctx, &inventoryv1.FindStoreRequest{Lat: a.GetLat(), Lng: a.GetLng()})
+	if err != nil {
+		h.upstream(w, r, "inventory", err)
+		return
+	}
+	if !svc.GetServiceable() {
+		problem.Write(w, r, problem.New(http.StatusUnprocessableEntity, "we don't deliver to this address yet").WithType("not-serviceable"))
+		return
+	}
+	if svc.GetStore().GetId() != in.StoreID {
+		problem.Write(w, r, problem.New(http.StatusConflict, "this address is served by a different store; your cart is for another area").
+			WithType("store-mismatch").With("store_id", svc.GetStore().GetId()))
+		return
+	}
+
+	prods, err := h.Catalog.GetProducts(ctx, &catalogv1.GetProductsRequest{ProductIds: ids})
+	if err != nil {
+		h.upstream(w, r, "catalog", err)
+		return
+	}
+	byID := map[string]*catalogv1.Product{}
+	for _, p := range prods.GetProducts() {
+		byID[p.GetId()] = p
+	}
+	o := domain.Order{
+		ID:           uuid.Must(uuid.NewV7()).String(),
+		UserID:       user.ID,
+		CustomerName: addr.GetUserName(),
+		Store:        domain.StoreRef{ID: svc.GetStore().GetId(), Name: svc.GetStore().GetName(), Lat: svc.GetStore().GetLat(), Lng: svc.GetStore().GetLng()},
+		Address:      domain.Address{Label: a.GetLabel(), Line: a.GetLine(), Lat: a.GetLat(), Lng: a.GetLng()},
+		Status:       domain.Created,
+		ETAMinutes:   int(svc.GetEtaMinutes()),
+	}
+	for _, id := range ids {
+		p := byID[id]
+		if p == nil || !p.GetActive() {
+			problem.Write(w, r, problem.New(http.StatusConflict, "a product in your cart is no longer available").
+				WithType("product-unavailable").With("product_id", id))
+			return
+		}
+		o.Items = append(o.Items, domain.Line{
+			ProductID: id, Name: p.GetName(), Unit: p.GetUnit(), Emoji: p.GetEmoji(), UnitPricePaise: p.GetPricePaise(), Qty: qty[id],
+		})
+		o.SubtotalPaise += p.GetPricePaise() * int64(qty[id])
+	}
+	o.DeliveryFeePaise = domain.DeliveryFeeFor(o.SubtotalPaise)
+	o.TotalPaise = o.SubtotalPaise + o.DeliveryFeePaise
+	if sc := trace.SpanContextFromContext(ctx); sc.IsValid() {
+		id := sc.TraceID().String()
+		o.TraceID = &id
+	}
+
+	key := r.Header.Get(idempotency.Header)
+	var existing bool
+	err = pgx.BeginFunc(ctx, h.Store.DB, func(tx pgx.Tx) error {
+		var err error
+		existing, err = h.Store.Insert(ctx, tx, &o, key)
+		if err != nil || existing {
+			return err
+		}
+		_, err = h.Store.Enqueue(ctx, tx, o.ID, saga.TaskReserveStock, "", map[string]any{})
+		return err
+	})
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	if existing {
+		prev, err := h.Store.FindByIdempotencyKey(ctx, user.ID, key)
+		if err != nil {
+			h.fail(w, r, err)
+			return
+		}
+		httpx.WriteJSON(w, http.StatusOK, prev)
+		return
+	}
+	h.Saga.Notify()
+	created, err := h.Store.Get(ctx, h.Store.DB, o.ID)
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	w.Header().Set("Location", "/v1/orders/"+o.ID)
+	httpx.WriteJSON(w, http.StatusCreated, created)
+}
+
+func (h *HTTP) list(w http.ResponseWriter, r *http.Request) {
+	list, err := h.Store.ListForUser(r.Context(), httpx.UserFrom(r.Context()).ID, limit(r, 50))
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"orders": list})
+}
+
+func (h *HTTP) get(w http.ResponseWriter, r *http.Request) {
+	o, err := h.Store.Get(r.Context(), h.Store.DB, chi.URLParam(r, "id"))
+	if err == nil && o.UserID != httpx.UserFrom(r.Context()).ID {
+		err = store.ErrNotFound // never reveal that someone else's order exists
+	}
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, o)
+}
+
+func (h *HTTP) cancel(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	if _, err := h.Saga.Cancel(ctx, chi.URLParam(r, "id"), httpx.UserFrom(ctx).ID); err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	o, err := h.Store.Get(ctx, h.Store.DB, chi.URLParam(r, "id"))
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, o)
+}
+
+func (h *HTTP) opsList(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	list, err := h.Store.ListOps(r.Context(), strings.ToUpper(q.Get("status")), q.Get("store_id"), limit(r, 100))
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"orders": list})
+}
+
+func (h *HTTP) opsGet(w http.ResponseWriter, r *http.Request) {
+	o, err := h.Store.Get(r.Context(), h.Store.DB, chi.URLParam(r, "id"))
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, o)
+}
+
+func (h *HTTP) opsStats(w http.ResponseWriter, r *http.Request) {
+	stats, err := h.Store.Stats(r.Context())
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	pending, err := h.Store.PendingTasks(r.Context())
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{
+		"by_status": stats, "pending_saga_tasks": pending, "payment_breaker": h.Breaker(),
+	})
+}
+
+func (h *HTTP) opsSagas(w http.ResponseWriter, r *http.Request) {
+	tasks, err := h.Store.StuckTasks(r.Context(), 3, time.Minute, limit(r, 100))
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"stuck_tasks": tasks})
+}
+
+func limit(r *http.Request, def int) int {
+	n, err := strconv.Atoi(r.URL.Query().Get("limit"))
+	if err != nil || n <= 0 || n > 500 {
+		return def
+	}
+	return n
+}
+
+func (h *HTTP) upstream(w http.ResponseWriter, r *http.Request, svc string, err error) {
+	h.Log.WarnContext(r.Context(), "dependency call failed", slog.String("dependency", svc), slog.Any("error", err))
+	code := http.StatusServiceUnavailable
+	if errors.Is(err, context.DeadlineExceeded) || status.Code(err) == codes.DeadlineExceeded {
+		code = http.StatusGatewayTimeout
+	}
+	w.Header().Set("Retry-After", "2")
+	problem.Write(w, r, problem.New(code, svc+" is temporarily unavailable; please retry").WithType("dependency-unavailable"))
+}
+
+func (h *HTTP) fail(w http.ResponseWriter, r *http.Request, err error) {
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		problem.Write(w, r, problem.New(http.StatusNotFound, "order not found"))
+	case errors.Is(err, saga.ErrNotCancellable):
+		problem.Write(w, r, problem.New(http.StatusConflict, "this order is already packed or finished and can't be cancelled").WithType("not-cancellable"))
+	default:
+		h.Log.ErrorContext(r.Context(), "request failed", slog.Any("error", err))
+		problem.Write(w, r, problem.New(http.StatusInternalServerError, "unexpected error"))
+	}
+}

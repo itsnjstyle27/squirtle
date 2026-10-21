@@ -1,0 +1,117 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://squirtle.local/contracts/events/OrderConfirmed.v1.schema.json",
+  "title": "OrderConfirmed v1",
+  "description": "A paid order handed to its store for picking. Producer: order.",
+  "type": "object",
+  "required": [
+    "order_id",
+    "user_id",
+    "store_id",
+    "store",
+    "address",
+    "items",
+    "eta_minutes"
+  ],
+  "properties": {
+    "order_id": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "user_id": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "store_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "store": {
+      "type": "object",
+      "required": [
+        "id",
+        "name",
+        "lat",
+        "lng"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "lat": {
+          "type": "number"
+        },
+        "lng": {
+          "type": "number"
+        }
+      }
+    },
+    "customer_name": {
+      "type": "string"
+    },
+    "address": {
+      "type": "object",
+      "required": [
+        "line",
+        "lat",
+        "lng"
+      ],
+      "properties": {
+        "label": {
+          "type": "string"
+        },
+        "line": {
+          "type": "string",
+          "minLength": 1
+        },
+        "lat": {
+          "type": "number"
+        },
+        "lng": {
+          "type": "number"
+        }
+      }
+    },
+    "items": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": [
+          "product_id",
+          "name",
+          "qty"
+        ],
+        "properties": {
+          "product_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "unit": {
+            "type": "string"
+          },
+          "emoji": {
+            "type": "string"
+          },
+          "qty": {
+            "type": "integer",
+            "minimum": 1
+          }
+        }
+      }
+    },
+    "eta_minutes": {
+      "type": "integer",
+      "minimum": 1
+    }
+  }
+}

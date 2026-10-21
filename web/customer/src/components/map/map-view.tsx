@@ -34,7 +34,7 @@ function iconFor(m: MapMarker): L.DivIcon {
   const cls = m.moving ? "sq-moving" : "";
   switch (m.kind) {
     case "emoji":
-      return L.divIcon({ className: cls, html: `<div class="sq-pin-emoji">${m.emoji ?? "📍"}</div>`, iconSize: [28, 28], iconAnchor: [14, 14] });
+      return L.divIcon({ className: cls, html: `<div class="sq-pin-emoji">${m.emoji ?? "📍"}</div>`, iconSize: [36, 36], iconAnchor: [18, 18] });
     case "dot":
       return L.divIcon({ className: cls, html: `<div class="sq-pin-dot" style="--pin:${color}"></div>`, iconSize: [18, 18], iconAnchor: [9, 9] });
     default:

@@ -1,0 +1,34 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://squirtle.local/contracts/events/PaymentSucceeded.v1.schema.json",
+  "title": "PaymentSucceeded v1",
+  "description": "The provider confirmed the charge. Producer: payment.",
+  "type": "object",
+  "required": [
+    "payment_intent_id",
+    "order_id",
+    "user_id",
+    "amount_paise"
+  ],
+  "properties": {
+    "payment_intent_id": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "order_id": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "user_id": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "amount_paise": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "psp_reference": {
+      "type": "string"
+    }
+  }
+}

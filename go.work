@@ -3,8 +3,11 @@ go 1.27.3
 use (
 	./contracts/gen/go
 	./pkg
+	./services/cart
 	./services/catalog
 	./services/gateway
 	./services/identity
 	./services/inventory
+	./services/order
+	./services/payment
 )

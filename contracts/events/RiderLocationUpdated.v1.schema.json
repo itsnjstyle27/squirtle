@@ -1,0 +1,40 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://squirtle.local/contracts/events/RiderLocationUpdated.v1.schema.json",
+  "title": "RiderLocationUpdated v1",
+  "description": "Simulated GPS ping for a rider on a delivery. Producer: fulfilment.",
+  "type": "object",
+  "required": [
+    "order_id",
+    "rider_id",
+    "lat",
+    "lng",
+    "progress",
+    "eta_seconds"
+  ],
+  "properties": {
+    "order_id": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "rider_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "lat": {
+      "type": "number"
+    },
+    "lng": {
+      "type": "number"
+    },
+    "progress": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1
+    },
+    "eta_seconds": {
+      "type": "integer",
+      "minimum": 0
+    }
+  }
+}

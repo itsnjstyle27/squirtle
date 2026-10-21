@@ -229,6 +229,50 @@ services:
       postgres: { condition: service_healthy }
       redpanda-init: { condition: service_completed_successfully }
 
+  cart:
+    build: { <<: *go-build, args: { SERVICE: cart } }
+    image: squirtle/cart:dev
+    restart: unless-stopped
+    environment:
+      <<: *go-env
+      REDIS_ADDR: redis:6379
+      CATALOG_GRPC: catalog:9090
+      INVENTORY_GRPC: inventory:9090
+    depends_on:
+      redis: { condition: service_healthy }
+
+  order:
+    build: { <<: *go-build, args: { SERVICE: order } }
+    image: squirtle/order:dev
+    restart: unless-stopped
+    environment:
+      <<: *go-env
+      DATABASE_URL: postgres://orders:${DB_PASSWORD_ORDERS:-orders_dev}@postgres:5432/orders?sslmode=disable&pool_max_conns=30
+      IDENTITY_GRPC: identity:9090
+      CATALOG_GRPC: catalog:9090
+      INVENTORY_GRPC: inventory:9090
+      PAYMENT_GRPC: payment:9090
+      PAYMENT_TIMEOUT: ${PAYMENT_TIMEOUT:-2m}
+      SAGA_WORKERS: "16"
+    depends_on:
+      postgres: { condition: service_healthy }
+      redpanda-init: { condition: service_completed_successfully }
+
+  payment:
+    build: { <<: *go-build, args: { SERVICE: payment } }
+    image: squirtle/payment:dev
+    restart: unless-stopped
+    environment:
+      <<: *go-env
+      DATABASE_URL: postgres://payment:${DB_PASSWORD_PAYMENT:-payment_dev}@postgres:5432/payment?sslmode=disable
+      PSP_WEBHOOK_URL: http://127.0.0.1:8080/internal/psp/webhook
+      PSP_WEBHOOK_SECRET: ${PSP_WEBHOOK_SECRET:-dev-only-webhook-secret}
+      PSP_WEBHOOK_DELAY: 1500ms
+      PSP_DUPLICATE_WEBHOOKS: "true" # every webhook arrives twice: idempotency in action
+    depends_on:
+      postgres: { condition: service_healthy }
+      redpanda-init: { condition: service_completed_successfully }
+
 volumes:
   postgres:
   redis:

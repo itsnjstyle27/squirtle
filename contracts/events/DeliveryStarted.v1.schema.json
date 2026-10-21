@@ -1,0 +1,31 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://squirtle.local/contracts/events/DeliveryStarted.v1.schema.json",
+  "title": "DeliveryStarted v1",
+  "description": "The rider left the store. Producer: fulfilment.",
+  "type": "object",
+  "required": [
+    "order_id",
+    "store_id",
+    "rider_id",
+    "eta_seconds"
+  ],
+  "properties": {
+    "order_id": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "store_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "rider_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "eta_seconds": {
+      "type": "integer",
+      "minimum": 0
+    }
+  }
+}

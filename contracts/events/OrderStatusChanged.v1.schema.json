@@ -1,0 +1,71 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://squirtle.local/contracts/events/OrderStatusChanged.v1.schema.json",
+  "title": "OrderStatusChanged v1",
+  "description": "One per saga transition; drives the live timeline. Producer: order.",
+  "type": "object",
+  "required": [
+    "order_id",
+    "user_id",
+    "store_id",
+    "to",
+    "reason"
+  ],
+  "properties": {
+    "order_id": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "user_id": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "store_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "from": {
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "CREATED",
+            "STOCK_RESERVED",
+            "PAYMENT_PENDING",
+            "PAID",
+            "PICKING",
+            "PACKED",
+            "RIDER_ASSIGNED",
+            "OUT_FOR_DELIVERY",
+            "DELIVERED",
+            "PAYMENT_FAILED",
+            "CANCELLED"
+          ]
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "to": {
+      "type": "string",
+      "enum": [
+        "CREATED",
+        "STOCK_RESERVED",
+        "PAYMENT_PENDING",
+        "PAID",
+        "PICKING",
+        "PACKED",
+        "RIDER_ASSIGNED",
+        "OUT_FOR_DELIVERY",
+        "DELIVERED",
+        "PAYMENT_FAILED",
+        "CANCELLED"
+      ]
+    },
+    "reason": {
+      "type": "string",
+      "minLength": 1
+    }
+  }
+}
