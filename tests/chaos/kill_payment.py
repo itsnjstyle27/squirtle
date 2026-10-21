@@ -32,6 +32,8 @@ sys.path.insert(0, str(ROOT / "tests" / "smoke"))
 import checkout as c  # noqa: E402  (reuse the smoke test's API helpers)
 
 COMPOSE = ["docker", "compose", "-f", str(ROOT / "deploy" / "compose.yaml")]
+if (ROOT / ".env").exists():  # same overrides as the Makefile
+    COMPOSE += ["--env-file", str(ROOT / ".env")]
 PRODUCT = "pc-hand-wash"
 
 

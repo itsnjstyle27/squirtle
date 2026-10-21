@@ -25,3 +25,7 @@ tests/k6/results/
 Thumbs.db
 .idea/
 .vscode/
+
+# Python
+__pycache__/
+*.pyc
