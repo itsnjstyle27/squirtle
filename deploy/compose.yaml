@@ -273,6 +273,31 @@ services:
       postgres: { condition: service_healthy }
       redpanda-init: { condition: service_completed_successfully }
 
+  fulfilment:
+    build: { <<: *go-build, args: { SERVICE: fulfilment } }
+    image: squirtle/fulfilment:dev
+    restart: unless-stopped
+    environment:
+      <<: *go-env
+      DATABASE_URL: postgres://fulfilment:${DB_PASSWORD_FULFILMENT:-fulfilment_dev}@postgres:5432/fulfilment?sslmode=disable
+      SIM_SPEED_KMH: ${SIM_SPEED_KMH:-30}
+      SIM_AUTO_DELIVER: ${SIM_AUTO_DELIVER:-false}
+    depends_on:
+      postgres: { condition: service_healthy }
+      redpanda-init: { condition: service_completed_successfully }
+
+  notification:
+    build: { <<: *go-build, args: { SERVICE: notification } }
+    image: squirtle/notification:dev
+    restart: unless-stopped
+    environment:
+      <<: *go-env
+      HTTP_WRITE_TIMEOUT: "0" # SSE streams
+      DATABASE_URL: postgres://notification:${DB_PASSWORD_NOTIFICATION:-notification_dev}@postgres:5432/notification?sslmode=disable
+    depends_on:
+      postgres: { condition: service_healthy }
+      redpanda-init: { condition: service_completed_successfully }
+
 volumes:
   postgres:
   redis:

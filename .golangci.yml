@@ -30,7 +30,7 @@ linters:
         - name: context-as-argument
     gocritic:
       enabled-tags: [diagnostic, performance]
-      disabled-checks: [hugeParam]
+      disabled-checks: [hugeParam, rangeValCopy] # micro-optimisations, not bugs
   exclusions:
     presets: [comments, common-false-positives, std-error-handling]
     rules:

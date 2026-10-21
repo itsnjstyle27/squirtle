@@ -54,6 +54,7 @@ var Table = []Route{
 	{Prefix: "/v1/ops/sagas", Upstream: "order", Policy: Staff},
 
 	{Prefix: "/v1/payments", Upstream: "payment", Policy: Customer},
+	{Prefix: "/v1/ops/payments", Upstream: "payment", Policy: Staff},
 
 	{Prefix: "/v1/ops/picks", Upstream: "fulfilment", Policy: Staff},
 	{Prefix: "/v1/ops/riders", Upstream: "fulfilment", Policy: Staff},

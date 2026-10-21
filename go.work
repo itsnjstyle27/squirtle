@@ -5,9 +5,11 @@ use (
 	./pkg
 	./services/cart
 	./services/catalog
+	./services/fulfilment
 	./services/gateway
 	./services/identity
 	./services/inventory
+	./services/notification
 	./services/order
 	./services/payment
 )

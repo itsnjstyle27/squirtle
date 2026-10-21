@@ -63,6 +63,9 @@ type ConsumerConfig struct {
 	MaxAttempts int           // default 5
 	BaseBackoff time.Duration // default 200ms
 	MaxBackoff  time.Duration // default 5s
+	// Raw skips envelope decoding: the handler gets the record as is (with a
+	// zero Envelope). Used to read the DLQ, whose messages may be garbage.
+	Raw bool
 }
 
 // Consumer reads a set of topics as one consumer group member and processes
@@ -186,6 +189,9 @@ func (c *Consumer) process(ctx context.Context, rec *kgo.Record) error {
 	defer span.End()
 
 	var env events.Envelope
+	if c.cfg.Raw {
+		return c.retry(ctx, pctx, span, rec, env, start)
+	}
 	if err := json.Unmarshal(rec.Value, &env); err != nil {
 		return c.deadLetter(ctx, pctx, rec, "", Permanent(fmt.Errorf("decode envelope: %w", err)), 1, start)
 	}
@@ -199,7 +205,11 @@ func (c *Consumer) process(ctx context.Context, rec *kgo.Record) error {
 		attribute.String("messaging.message.id", env.EventID),
 		attribute.String("squirtle.event_type", env.EventType),
 	)
+	return c.retry(ctx, pctx, span, rec, env, start)
+}
 
+// retry runs the handler until it succeeds, is dead-lettered, or ctx ends.
+func (c *Consumer) retry(ctx, pctx context.Context, span trace.Span, rec *kgo.Record, env events.Envelope, start time.Time) error {
 	for attempt := 1; ; attempt++ {
 		err := c.handler(pctx, Message{Envelope: env, Record: rec})
 		if err == nil {
