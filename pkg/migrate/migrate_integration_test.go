@@ -7,12 +7,12 @@ import (
 	"testing"
 	"testing/fstest"
 
-	"github.com/itsnjstyle27/squirtle/pkg/internal/testinfra"
 	"github.com/itsnjstyle27/squirtle/pkg/migrate"
+	"github.com/itsnjstyle27/squirtle/pkg/testkit"
 )
 
 func TestUpIsIdempotent(t *testing.T) {
-	pg, err := testinfra.StartPostgres(context.Background())
+	pg, err := testkit.StartPostgres(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}

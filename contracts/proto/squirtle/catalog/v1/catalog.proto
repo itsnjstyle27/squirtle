@@ -1,0 +1,29 @@
+syntax = "proto3";
+
+package squirtle.catalog.v1;
+
+// CatalogService is the source of truth for product names and prices.
+service CatalogService {
+  // GetProducts returns the requested products. Unknown IDs are omitted, so
+  // callers compare lengths to detect them.
+  rpc GetProducts(GetProductsRequest) returns (GetProductsResponse);
+}
+
+message GetProductsRequest {
+  repeated string product_ids = 1;
+}
+
+message Product {
+  string id = 1;
+  string name = 2;
+  string unit = 3;
+  int64 price_paise = 4;
+  int64 mrp_paise = 5;
+  string emoji = 6;
+  string category_id = 7;
+  bool active = 8;
+}
+
+message GetProductsResponse {
+  repeated Product products = 1;
+}

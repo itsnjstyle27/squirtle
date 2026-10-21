@@ -17,15 +17,15 @@ import (
 	"github.com/twmb/franz-go/pkg/kgo"
 
 	"github.com/itsnjstyle27/squirtle/pkg/events"
-	"github.com/itsnjstyle27/squirtle/pkg/internal/testinfra"
 	"github.com/itsnjstyle27/squirtle/pkg/kafka"
+	"github.com/itsnjstyle27/squirtle/pkg/testkit"
 )
 
-var kf *testinfra.Kafka
+var kf *testkit.Kafka
 
 func TestMain(m *testing.M) {
 	var err error
-	if kf, err = testinfra.StartRedpanda(context.Background()); err != nil {
+	if kf, err = testkit.StartRedpanda(context.Background()); err != nil {
 		log.Fatal(err)
 	}
 	code := m.Run()

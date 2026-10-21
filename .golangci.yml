@@ -36,7 +36,7 @@ linters:
     rules:
       - path: _test\.go
         linters: [gosec, noctx, bodyclose, errcheck]
-      - path: internal/testinfra/
+      - path: testkit/
         linters: [gosec]
 
 formatters:

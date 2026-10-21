@@ -1,0 +1,29 @@
+syntax = "proto3";
+
+package squirtle.identity.v1;
+
+// IdentityService answers internal questions about users. Public auth flows
+// (OTP login, JWT issuing) are REST and go through the gateway.
+service IdentityService {
+  // GetAddress returns one of the user's saved delivery addresses. Fails with
+  // NOT_FOUND if the address does not exist or belongs to someone else.
+  rpc GetAddress(GetAddressRequest) returns (GetAddressResponse);
+}
+
+message GetAddressRequest {
+  string user_id = 1;
+  string address_id = 2;
+}
+
+message Address {
+  string id = 1;
+  string label = 2;
+  string line = 3;
+  double lat = 4;
+  double lng = 5;
+}
+
+message GetAddressResponse {
+  Address address = 1;
+  string user_name = 2;
+}

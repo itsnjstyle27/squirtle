@@ -19,23 +19,23 @@ import (
 	"github.com/twmb/franz-go/pkg/kgo"
 
 	"github.com/itsnjstyle27/squirtle/pkg/events"
-	"github.com/itsnjstyle27/squirtle/pkg/internal/testinfra"
 	"github.com/itsnjstyle27/squirtle/pkg/kafka"
 	"github.com/itsnjstyle27/squirtle/pkg/outbox"
+	"github.com/itsnjstyle27/squirtle/pkg/testkit"
 )
 
 var (
-	pg *testinfra.Postgres
-	kf *testinfra.Kafka
+	pg *testkit.Postgres
+	kf *testkit.Kafka
 )
 
 func TestMain(m *testing.M) {
 	ctx := context.Background()
 	var err error
-	if pg, err = testinfra.StartPostgres(ctx); err != nil {
+	if pg, err = testkit.StartPostgres(ctx); err != nil {
 		log.Fatal(err)
 	}
-	if kf, err = testinfra.StartRedpanda(ctx); err != nil {
+	if kf, err = testkit.StartRedpanda(ctx); err != nil {
 		pg.Terminate()
 		log.Fatal(err)
 	}

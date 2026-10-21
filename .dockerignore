@@ -1,0 +1,13 @@
+.git
+**/node_modules
+**/.next
+**/out
+**/coverage.*
+**/*.test
+web/**/playwright-report
+web/**/test-results
+tests
+docs
+deploy/grafana
+deploy/prometheus
+.env

@@ -22,6 +22,7 @@ type Check struct {
 // "should I receive traffic?" and fails while a dependency is down or while
 // the service is draining during shutdown.
 type Probes struct {
+	mu       sync.RWMutex
 	checks   []Check
 	timeout  time.Duration
 	draining atomic.Bool
@@ -30,6 +31,13 @@ type Probes struct {
 // NewProbes builds probes over the given readiness checks.
 func NewProbes(checks ...Check) *Probes {
 	return &Probes{checks: checks, timeout: 2 * time.Second}
+}
+
+// Add registers another readiness check. Safe to call while serving.
+func (p *Probes) Add(c Check) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.checks = append(p.checks, c)
 }
 
 // Drain marks the service not ready. Call it as soon as shutdown begins so
@@ -60,11 +68,15 @@ func (p *Probes) Readyz(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), p.timeout)
 	defer cancel()
 
-	results := make(map[string]string, len(p.checks))
+	p.mu.RLock()
+	checks := append([]Check(nil), p.checks...)
+	p.mu.RUnlock()
+
+	results := make(map[string]string, len(checks))
 	var mu sync.Mutex
 	var wg sync.WaitGroup
 	ready := true
-	for _, c := range p.checks {
+	for _, c := range checks {
 		wg.Go(func() {
 			status := "ok"
 			if err := c.Fn(ctx); err != nil {

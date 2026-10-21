@@ -1,3 +1,10 @@
 go 1.27.3
 
-use ./pkg
+use (
+	./contracts/gen/go
+	./pkg
+	./services/catalog
+	./services/gateway
+	./services/identity
+	./services/inventory
+)

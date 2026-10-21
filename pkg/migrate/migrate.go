@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net/url"
 	"strings"
 
 	gomigrate "github.com/golang-migrate/migrate/v4"
@@ -52,12 +53,20 @@ func Up(dsn string, fsys fs.FS, dir string) (version uint, err error) {
 	return v, nil
 }
 
-// pgx5URL rewrites a postgres:// DSN to the scheme the pgx/v5 driver expects.
+// pgx5URL rewrites a postgres:// DSN to the scheme the pgx/v5 driver expects
+// and drops pgxpool-only settings (pool_max_conns etc.): migrate opens a plain
+// connection, and Postgres rejects parameters it does not know.
 func pgx5URL(dsn string) (string, error) {
-	for _, prefix := range []string{"postgres://", "postgresql://"} {
-		if rest, ok := strings.CutPrefix(dsn, prefix); ok {
-			return "pgx5://" + rest, nil
+	u, err := url.Parse(dsn)
+	if err != nil || (u.Scheme != "postgres" && u.Scheme != "postgresql") {
+		return "", errors.New("database URL must start with postgres:// or postgresql://")
+	}
+	q := u.Query()
+	for k := range q {
+		if strings.HasPrefix(k, "pool_") {
+			q.Del(k)
 		}
 	}
-	return "", errors.New("database URL must start with postgres:// or postgresql://")
+	u.Scheme, u.RawQuery = "pgx5", q.Encode()
+	return u.String(), nil
 }

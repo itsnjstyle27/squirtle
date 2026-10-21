@@ -19,6 +19,17 @@ x-healthcheck: &healthcheck
   retries: 30
   start_period: 10s
 
+# Shared settings for the Go services (one Dockerfile, SERVICE build arg).
+x-go-build: &go-build
+  context: ..
+  dockerfile: deploy/docker/go-service.Dockerfile
+
+x-go-env: &go-env
+  ENVIRONMENT: local
+  LOG_LEVEL: ${LOG_LEVEL:-info}
+  OTEL_EXPORTER_OTLP_ENDPOINT: otel-collector:4317
+  KAFKA_BROKERS: redpanda:9092
+
 services:
   # ---------------------------------------------------------------- data ----
 
@@ -156,7 +167,67 @@ services:
       test: ["CMD-SHELL", "wget -qO- http://localhost:3000/api/health || curl -fsS http://localhost:3000/api/health"]
 
   # ------------------------------------------------ application services ----
-  # (added from phase 1 onward)
+  # Each service reaches only its own database, as its own role.
+
+  gateway:
+    build: { <<: *go-build, args: { SERVICE: gateway } }
+    image: squirtle/gateway:dev
+    restart: unless-stopped
+    environment:
+      <<: *go-env
+      HTTP_WRITE_TIMEOUT: "0" # SSE streams pass through; normal routes have UPSTREAM_TIMEOUT
+      REDIS_ADDR: redis:6379
+      CORS_ORIGINS: http://localhost:3000,http://localhost:3001
+      IDENTITY_URL: http://identity:8080
+      CATALOG_URL: http://catalog:8080
+      INVENTORY_URL: http://inventory:8080
+      CART_URL: http://cart:8080
+      ORDER_URL: http://order:8080
+      PAYMENT_URL: http://payment:8080
+      FULFILMENT_URL: http://fulfilment:8080
+      NOTIFICATION_URL: http://notification:8080
+      RATE_LIMIT_ANON_RPS: ${RATE_LIMIT_ANON_RPS:-30}
+      RATE_LIMIT_USER_RPS: ${RATE_LIMIT_USER_RPS:-20}
+      RATE_LIMIT_AUTH_PER_MIN: ${RATE_LIMIT_AUTH_PER_MIN:-20}
+      RATE_LIMIT_AUTH_BURST: ${RATE_LIMIT_AUTH_BURST:-10}
+    ports: ["${GATEWAY_PORT:-8080}:8080"]
+    depends_on:
+      redis: { condition: service_healthy }
+      identity: { condition: service_healthy }
+
+  identity:
+    build: { <<: *go-build, args: { SERVICE: identity } }
+    image: squirtle/identity:dev
+    restart: unless-stopped
+    environment:
+      <<: *go-env
+      DATABASE_URL: postgres://identity:${DB_PASSWORD_IDENTITY:-identity_dev}@postgres:5432/identity?sslmode=disable
+      OTP_DEV_EXPOSE: "true" # no real email: the UI shows the code
+    depends_on:
+      postgres: { condition: service_healthy }
+
+  catalog:
+    build: { <<: *go-build, args: { SERVICE: catalog } }
+    image: squirtle/catalog:dev
+    restart: unless-stopped
+    environment:
+      <<: *go-env
+      DATABASE_URL: postgres://catalog:${DB_PASSWORD_CATALOG:-catalog_dev}@postgres:5432/catalog?sslmode=disable
+    depends_on:
+      postgres: { condition: service_healthy }
+
+  inventory:
+    build: { <<: *go-build, args: { SERVICE: inventory } }
+    image: squirtle/inventory:dev
+    restart: unless-stopped
+    environment:
+      <<: *go-env
+      DATABASE_URL: postgres://inventory:${DB_PASSWORD_INVENTORY:-inventory_dev}@postgres:5432/inventory?sslmode=disable&pool_max_conns=20
+      HOLD_TTL: ${HOLD_TTL:-5m}
+      SWEEP_INTERVAL: 5s
+    depends_on:
+      postgres: { condition: service_healthy }
+      redpanda-init: { condition: service_completed_successfully }
 
 volumes:
   postgres:

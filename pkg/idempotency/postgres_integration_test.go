@@ -15,14 +15,14 @@ import (
 	"time"
 
 	"github.com/itsnjstyle27/squirtle/pkg/idempotency"
-	"github.com/itsnjstyle27/squirtle/pkg/internal/testinfra"
+	"github.com/itsnjstyle27/squirtle/pkg/testkit"
 )
 
-var pg *testinfra.Postgres
+var pg *testkit.Postgres
 
 func TestMain(m *testing.M) {
 	var err error
-	if pg, err = testinfra.StartPostgres(context.Background()); err != nil {
+	if pg, err = testkit.StartPostgres(context.Background()); err != nil {
 		log.Fatal(err)
 	}
 	code := m.Run()

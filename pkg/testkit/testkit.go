@@ -1,10 +1,10 @@
 //go:build integration
 
-// Package testinfra starts throwaway Postgres and Redpanda containers for the
-// integration tests in this module. Each test package starts its containers
+// Package testkit starts throwaway Postgres and Redpanda containers for the
+// integration tests across the repo (pkg and services). Each test package starts its containers
 // once in TestMain; individual tests get a fresh database or topic so they
 // never see each other's data.
-package testinfra
+package testkit
 
 import (
 	"context"

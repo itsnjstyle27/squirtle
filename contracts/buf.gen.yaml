@@ -1,6 +1,7 @@
 # Generates Go code into contracts/gen/go, its own Go module that services
 # depend on. Generated code is committed so a plain `go build` works; CI
-# checks it is up to date.
+# checks it is up to date. Plugins are local binaries (`make tools`) so
+# generation is reproducible offline.
 version: v2
 managed:
   enabled: true
@@ -8,9 +9,9 @@ managed:
     - file_option: go_package_prefix
       value: github.com/itsnjstyle27/squirtle/contracts/gen/go
 plugins:
-  - remote: buf.build/protocolbuffers/go
+  - local: protoc-gen-go
     out: gen/go
     opt: paths=source_relative
-  - remote: buf.build/grpc/go
+  - local: protoc-gen-go-grpc
     out: gen/go
     opt: paths=source_relative

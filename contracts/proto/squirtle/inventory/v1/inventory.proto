@@ -1,0 +1,110 @@
+syntax = "proto3";
+
+package squirtle.inventory.v1;
+
+// InventoryService owns stores, stock and holds. Every mutating RPC is
+// idempotent (keyed by order_id), so callers may retry them safely.
+service InventoryService {
+  // FindStore returns the nearest store whose service radius covers the point.
+  rpc FindStore(FindStoreRequest) returns (FindStoreResponse);
+  // GetAvailability returns available = on_hand - reserved per product.
+  rpc GetAvailability(GetAvailabilityRequest) returns (GetAvailabilityResponse);
+  // ReserveStock places a hold for every line atomically, or for none.
+  // Calling it again for the same order returns the existing hold.
+  rpc ReserveStock(ReserveStockRequest) returns (ReserveStockResponse);
+  // ConfirmHold removes the TTL from an active hold once the order is paid.
+  // FAILED_PRECONDITION if the hold was already released (e.g. expired).
+  rpc ConfirmHold(ConfirmHoldRequest) returns (ConfirmHoldResponse);
+  // CommitHold converts the hold when the order is packed: picked units leave
+  // on_hand; missing units are written off.
+  rpc CommitHold(CommitHoldRequest) returns (CommitHoldResponse);
+  // ReleaseHold returns held units to available stock. No-op if not active.
+  rpc ReleaseHold(ReleaseHoldRequest) returns (ReleaseHoldResponse);
+}
+
+message Store {
+  string id = 1;
+  string name = 2;
+  double lat = 3;
+  double lng = 4;
+  int32 radius_m = 5;
+}
+
+message FindStoreRequest {
+  double lat = 1;
+  double lng = 2;
+}
+
+message FindStoreResponse {
+  bool serviceable = 1;
+  Store store = 2;
+  int32 distance_m = 3;
+  int32 eta_minutes = 4;
+}
+
+message GetAvailabilityRequest {
+  string store_id = 1;
+  repeated string product_ids = 2;
+}
+
+message Availability {
+  string product_id = 1;
+  int32 available = 2;
+}
+
+message GetAvailabilityResponse {
+  repeated Availability items = 1;
+}
+
+message LineItem {
+  string product_id = 1;
+  int32 qty = 2;
+}
+
+message ReserveStockRequest {
+  string order_id = 1;
+  string store_id = 2;
+  repeated LineItem items = 3;
+}
+
+enum ReserveStatus {
+  RESERVE_STATUS_UNSPECIFIED = 0;
+  RESERVE_STATUS_RESERVED = 1;
+  RESERVE_STATUS_INSUFFICIENT = 2;
+}
+
+message Shortage {
+  string product_id = 1;
+  int32 requested = 2;
+  int32 available = 3;
+}
+
+message ReserveStockResponse {
+  ReserveStatus status = 1;
+  string reservation_id = 2;
+  int64 expires_at_unix = 3;
+  repeated Shortage shortages = 4;
+}
+
+message ConfirmHoldRequest {
+  string order_id = 1;
+}
+
+message ConfirmHoldResponse {}
+
+message CommitHoldRequest {
+  string order_id = 1;
+  repeated LineItem picked = 2;
+}
+
+message CommitHoldResponse {}
+
+message ReleaseHoldRequest {
+  string order_id = 1;
+  string reason = 2;
+}
+
+message ReleaseHoldResponse {
+  bool released = 1;
+  string status = 2;
+}
