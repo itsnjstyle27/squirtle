@@ -1,0 +1,27 @@
+global:
+  scrape_interval: 10s
+  evaluation_interval: 10s
+
+scrape_configs:
+  # Application metrics: services push OTLP to the collector, which exposes
+  # them here. honor_labels keeps the job/instance labels derived from each
+  # service's resource (service.name) instead of overwriting them.
+  - job_name: services
+    honor_labels: true
+    static_configs:
+      - targets: ["otel-collector:8889"]
+
+  # The collector's own health (accepted/refused spans and data points).
+  - job_name: otel-collector
+    static_configs:
+      - targets: ["otel-collector:8888"]
+
+  # Broker metrics, including consumer group lag.
+  - job_name: redpanda
+    metrics_path: /public_metrics
+    static_configs:
+      - targets: ["redpanda:9644"]
+
+  - job_name: prometheus
+    static_configs:
+      - targets: ["localhost:9090"]

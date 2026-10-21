@@ -1,0 +1,41 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://squirtle.local/contracts/events/envelope.v1.schema.json",
+  "title": "Event envelope",
+  "description": "Wrapper for every event published to Kafka. The payload is described by <EventType>.v<version>.schema.json in this directory.",
+  "type": "object",
+  "required": ["event_id", "event_type", "version", "occurred_at", "correlation_id", "payload"],
+  "additionalProperties": false,
+  "properties": {
+    "event_id": {
+      "description": "Unique per event (UUIDv7). Consumers deduplicate on it.",
+      "type": "string",
+      "format": "uuid"
+    },
+    "event_type": {
+      "description": "PascalCase past-tense fact, e.g. OrderCreated.",
+      "type": "string",
+      "pattern": "^[A-Z][A-Za-z]+$"
+    },
+    "version": {
+      "description": "Payload schema version. Bumped only for breaking changes.",
+      "type": "integer",
+      "minimum": 1
+    },
+    "occurred_at": {
+      "description": "When the business fact happened (UTC, RFC 3339).",
+      "type": "string",
+      "format": "date-time"
+    },
+    "correlation_id": {
+      "description": "Ties the event to the user action that started the flow.",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64
+    },
+    "payload": {
+      "description": "Event body, owned by the producing service.",
+      "type": "object"
+    }
+  }
+}

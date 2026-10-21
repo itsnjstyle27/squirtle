@@ -1,0 +1,16 @@
+# Generates Go code into contracts/gen/go, its own Go module that services
+# depend on. Generated code is committed so a plain `go build` works; CI
+# checks it is up to date.
+version: v2
+managed:
+  enabled: true
+  override:
+    - file_option: go_package_prefix
+      value: github.com/itsnjstyle27/squirtle/contracts/gen/go
+plugins:
+  - remote: buf.build/protocolbuffers/go
+    out: gen/go
+    opt: paths=source_relative
+  - remote: buf.build/grpc/go
+    out: gen/go
+    opt: paths=source_relative

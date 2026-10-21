@@ -1,0 +1,9 @@
+# Protobuf contracts for internal gRPC calls (first files land in phase 1).
+# Layout: proto/squirtle/<service>/v1/<service>.proto
+version: v2
+modules:
+  - path: proto
+lint:
+  use: [STANDARD]
+breaking:
+  use: [FILE]

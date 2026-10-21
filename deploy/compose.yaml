@@ -1,0 +1,165 @@
+# Squirtle local stack.
+#
+# Phase 0 contains the shared infrastructure only. Each later phase adds its
+# services below the "application services" marker.
+#
+#   make up        # start and wait until healthy
+#   make down      # stop (keeps volumes)
+#   make nuke      # stop and delete volumes
+#
+# Host ports (override in .env):
+#   postgres 5432 · redis 6379 · kafka 19092 · jaeger 16686
+#   prometheus 9090 · grafana 3030 · otlp 4317/4318 · redpanda console 8081 (--profile tools)
+
+name: squirtle
+
+x-healthcheck: &healthcheck
+  interval: 5s
+  timeout: 5s
+  retries: 30
+  start_period: 10s
+
+services:
+  # ---------------------------------------------------------------- data ----
+
+  postgres:
+    image: postgres:18.6-alpine
+    command: ["postgres", "-c", "max_connections=300", "-c", "shared_buffers=256MB"]
+    environment:
+      POSTGRES_USER: ${POSTGRES_ADMIN_USER:-squirtle_admin}
+      POSTGRES_PASSWORD: ${POSTGRES_ADMIN_PASSWORD:-squirtle_admin}
+      POSTGRES_DB: postgres
+      # One database + one login role per service, created on first start by
+      # postgres/init. Passwords default to "<name>_dev".
+      SERVICE_DATABASES: identity catalog inventory orders payment fulfilment notification
+      DB_PASSWORD_IDENTITY: ${DB_PASSWORD_IDENTITY:-identity_dev}
+      DB_PASSWORD_CATALOG: ${DB_PASSWORD_CATALOG:-catalog_dev}
+      DB_PASSWORD_INVENTORY: ${DB_PASSWORD_INVENTORY:-inventory_dev}
+      DB_PASSWORD_ORDERS: ${DB_PASSWORD_ORDERS:-orders_dev}
+      DB_PASSWORD_PAYMENT: ${DB_PASSWORD_PAYMENT:-payment_dev}
+      DB_PASSWORD_FULFILMENT: ${DB_PASSWORD_FULFILMENT:-fulfilment_dev}
+      DB_PASSWORD_NOTIFICATION: ${DB_PASSWORD_NOTIFICATION:-notification_dev}
+    ports: ["${POSTGRES_PORT:-5432}:5432"]
+    volumes:
+      - postgres:/var/lib/postgresql
+      - ./postgres/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      <<: *healthcheck
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d postgres"]
+
+  redis:
+    image: redis:8.8.3-alpine
+    # Carts live here; never evict them silently.
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory", "256mb", "--maxmemory-policy", "noeviction"]
+    ports: ["${REDIS_PORT:-6379}:6379"]
+    volumes: [redis:/data]
+    healthcheck:
+      <<: *healthcheck
+      test: ["CMD", "redis-cli", "ping"]
+
+  # ----------------------------------------------------------- messaging ----
+
+  redpanda:
+    image: redpandadata/redpanda:v26.2.5
+    command:
+      - redpanda
+      - start
+      - --mode=dev-container
+      - --smp=1
+      - --memory=1G
+      - --reserve-memory=0M
+      - --overprovisioned
+      - --default-log-level=warn
+      - --kafka-addr=internal://0.0.0.0:9092,external://0.0.0.0:19092
+      - --advertise-kafka-addr=internal://redpanda:9092,external://localhost:${KAFKA_PORT:-19092}
+      - --rpc-addr=redpanda:33145
+      - --advertise-rpc-addr=redpanda:33145
+    ports:
+      - "${KAFKA_PORT:-19092}:19092"
+      - "${REDPANDA_ADMIN_PORT:-19644}:9644"
+    volumes: [redpanda:/var/lib/redpanda/data]
+    healthcheck:
+      <<: *healthcheck
+      test: ["CMD-SHELL", "rpk cluster health | grep -E 'Healthy:.+true' || exit 1"]
+
+  # One-shot: disables topic auto-creation and creates the topics explicitly.
+  redpanda-init:
+    image: redpandadata/redpanda:v26.2.5
+    entrypoint: ["/bin/bash", "/init/init.sh"]
+    environment:
+      RPK_BROKERS: redpanda:9092
+      RPK_ADMIN_HOSTS: redpanda:9644
+    volumes: ["./redpanda/init.sh:/init/init.sh:ro"]
+    depends_on:
+      redpanda: { condition: service_healthy }
+    restart: "no"
+
+  redpanda-console:
+    profiles: [tools]
+    image: redpandadata/console:v3.12.0
+    environment:
+      KAFKA_BROKERS: redpanda:9092
+      REDPANDA_ADMINAPI_ENABLED: "true"
+      REDPANDA_ADMINAPI_URLS: http://redpanda:9644
+    ports: ["${REDPANDA_CONSOLE_PORT:-8081}:8080"]
+    depends_on:
+      redpanda: { condition: service_healthy }
+
+  # ------------------------------------------------------- observability ----
+
+  jaeger:
+    image: jaegertracing/jaeger:2.22.0
+    ports: ["${JAEGER_UI_PORT:-16686}:16686"]
+
+  otel-collector:
+    image: otel/opentelemetry-collector-contrib:0.163.1
+    command: ["--config=/etc/otelcol/config.yaml"]
+    volumes: ["./otel/collector.yaml:/etc/otelcol/config.yaml:ro"]
+    ports:
+      - "${OTLP_GRPC_PORT:-4317}:4317"
+      - "${OTLP_HTTP_PORT:-4318}:4318"
+    depends_on: [jaeger]
+
+  prometheus:
+    image: prom/prometheus:v3.15.1
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.retention.time=3d
+      - --web.enable-lifecycle
+    volumes:
+      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus:/prometheus
+    ports: ["${PROMETHEUS_PORT:-9090}:9090"]
+    depends_on: [otel-collector]
+    healthcheck:
+      <<: *healthcheck
+      test: ["CMD", "wget", "-qO-", "http://localhost:9090/-/ready"]
+
+  grafana:
+    image: grafana/grafana:13.2.4
+    environment:
+      # Local only: anonymous admin, no login screen.
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Admin
+      GF_AUTH_DISABLE_LOGIN_FORM: "true"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_NEWS_NEWS_FEED_ENABLED: "false"
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /etc/grafana/dashboards/platform.json
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/etc/grafana/dashboards:ro
+    ports: ["${GRAFANA_PORT:-3030}:3000"]
+    depends_on: [prometheus, jaeger]
+    healthcheck:
+      <<: *healthcheck
+      test: ["CMD-SHELL", "wget -qO- http://localhost:3000/api/health || curl -fsS http://localhost:3000/api/health"]
+
+  # ------------------------------------------------ application services ----
+  # (added from phase 1 onward)
+
+volumes:
+  postgres:
+  redis:
+  redpanda:
+  prometheus:

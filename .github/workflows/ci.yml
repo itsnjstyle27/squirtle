@@ -1,0 +1,94 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # Finds the Go modules and deployable services so new services are picked up
+  # by the matrices below without editing this file.
+  discover:
+    runs-on: ubuntu-latest
+    outputs:
+      go-modules: ${{ steps.find.outputs.go-modules }}
+      services: ${{ steps.find.outputs.services }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: find
+        run: |
+          modules=(pkg)
+          services=()
+          for d in services/*/; do
+            [[ -f "${d}go.mod" ]] || continue
+            modules+=("${d%/}")
+            [[ -d "${d}cmd" ]] && services+=("$(basename "$d")")
+          done
+          [[ -f contracts/gen/go/go.mod ]] && modules+=(contracts/gen/go)
+          to_json() { if (($#)); then printf '%s\n' "$@" | jq -R . | jq -cs .; else echo '[]'; fi; }
+          echo "go-modules=$(to_json "${modules[@]}")" >> "$GITHUB_OUTPUT"
+          echo "services=$(to_json "${services[@]}")" >> "$GITHUB_OUTPUT"
+
+  go:
+    name: go (${{ matrix.module }})
+    needs: discover
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        module: ${{ fromJSON(needs.discover.outputs.go-modules) }}
+    defaults:
+      run:
+        working-directory: ${{ matrix.module }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.work
+          cache-dependency-path: "**/go.sum"
+      - uses: golangci/golangci-lint-action@v9
+        with:
+          version: v2.15.0
+          working-directory: ${{ matrix.module }}
+      - name: unit tests
+        run: go test -race -count=1 ./...
+      - name: integration tests (Testcontainers)
+        run: go test -tags=integration -race -count=1 -timeout 10m ./...
+
+  deploy-config:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: compose file is valid
+        run: docker compose -f deploy/compose.yaml config --quiet
+      - name: shellcheck
+        run: shellcheck deploy/postgres/init/*.sh deploy/redpanda/*.sh scripts/*.sh
+
+  images:
+    name: image (${{ matrix.service }})
+    needs: discover
+    if: needs.discover.outputs.services != '[]'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        service: ${{ fromJSON(needs.discover.outputs.services) }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: deploy/docker/go-service.Dockerfile
+          build-args: SERVICE=${{ matrix.service }}
+          tags: squirtle/${{ matrix.service }}:ci
+          push: false
+          cache-from: type=gha,scope=${{ matrix.service }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.service }}
