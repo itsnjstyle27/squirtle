@@ -60,9 +60,12 @@ succeed. Events remain statements of fact for whoever is interested
   already expired (payment arrived at the last second), confirm fails and the
   saga cancels the order and refunds it.
 - **Convert** when the bag is `PACKED`: the hold becomes `CONVERTED` and
-  `on_hand` drops by the *picked* quantities only, so items the picker could
-  not find go back on sale. The saga has already refunded them on
-  `OrderPicked`.
+  every held unit leaves `on_hand` and `reserved`. Picked units were sold;
+  units the picker could not find were never really on the shelf. For such a
+  product, inventory also sets available stock to zero (`on_hand =
+  reserved`) and records a `picker_stockout` adjustment, so the store stops
+  selling stock it does not have until staff recount. The saga has already
+  refunded the missing units on `OrderPicked`.
 
 ## Consequences
 
@@ -87,7 +90,7 @@ succeed. Events remain statements of fact for whoever is interested
   on `OrderCancelled`): no single place shows the flow, and each service
   must understand the others' failure cases. The spec asks for
   orchestration.
-- **Convert the hold on payment**: stock written off for items that may not
-  be found on the shelf, and a second correction when the picker reports a
-  shortage. Confirm-then-convert writes off exactly once, with the real
-  numbers.
+- **Convert the hold on payment**: stock written off before anyone has
+  looked at the shelf. Converting on packing writes off once, after the
+  picker has confirmed what physically left the store, and a shortage the
+  picker finds corrects the store's count straight away.

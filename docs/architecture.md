@@ -168,7 +168,7 @@ succeeds after the user cancelled is released at once.
 | `create_payment_intent` | payment.CreateIntent (breaker) | → `PAYMENT_PENDING` with a payment deadline; if the order closed meanwhile → `cancel_payment_intent` |
 | `cancel_payment_intent` | payment.CancelIntent | not paid → `PAYMENT_FAILED` + `release_hold`; already paid on a closed order → refund |
 | `confirm_hold` | inventory.ConfirmHold | confirmed → `PICKING` + OrderConfirmed; hold already gone → `CANCELLED` + refund |
-| `commit_hold` | inventory.CommitHold | stock written off for what was picked |
+| `commit_hold` | inventory.CommitHold | held units leave stock; a product with missing units drops to zero available |
 | `release_hold` | inventory.ReleaseHold | idempotent |
 | `refund` | payment.Refund | idempotent per refund ID (`full`, `stockout`); capped by a CHECK constraint |
 
@@ -187,8 +187,10 @@ Time-based compensation:
 ### Hold lifecycle
 
 `ACTIVE` (5 min TTL) → **confirmed** on `PAID` (still `ACTIVE`, TTL removed,
-so a paid order never loses its stock) → `CONVERTED` on `PACKED`, which
-writes off exactly the picked quantities, so missing items go back on sale.
+so a paid order never loses its stock) → `CONVERTED` on `PACKED`: every
+held unit leaves `on_hand` and `reserved`. If the picker found fewer units
+than were held, the shelf count was wrong, so that product's available stock
+is set to zero and a `picker_stockout` adjustment is recorded.
 Any other ending is `RELEASED` with a reason. Reconciliation checks
 `total = active + converted + released` and `reserved = units in ACTIVE
 holds` per SKU.

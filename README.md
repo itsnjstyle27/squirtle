@@ -134,8 +134,9 @@ gateway on :8080.
    expires), moves the order to `PICKING` and publishes `OrderConfirmed`.
    fulfilment opens a pick task on the ops console's store floor.
 6. **Pick and pack.** Staff pick each line. Missing items trigger a partial
-   refund automatically. Packing converts the hold into a stock write-off for
-   exactly what was picked.
+   refund automatically. Packing converts the hold: the held units leave
+   stock, and a product the picker could not find drops to zero available
+   until staff recount it.
 7. **Rider.** fulfilment assigns the nearest free rider with a compare-and-set
    lease. A unique index makes a double assignment impossible even if two
    assigners race. The simulator moves the rider; the customer watches a live
@@ -228,8 +229,9 @@ Each difference is deliberate, and most have an ADR:
   saga sends over gRPC and retries from its task log, rather than reactions
   to events ([ADR-0004](docs/adr/0004-saga-task-log-and-hold-lifecycle.md)).
 - **Holds are confirmed, then converted.** On payment the hold stops
-  expiring; on packing it becomes a write-off of exactly what was picked, so
-  missing items return to stock automatically.
+  expiring; on packing the held units leave stock. If the picker found fewer
+  units than were held, the shelf count was wrong, so that product's
+  available stock is set to zero and the write-off is recorded.
 - **SSE is read with `fetch`**, not `EventSource`, which cannot send an
   `Authorization` header ([ADR-0005](docs/adr/0005-rider-leases-sse-and-dns.md)).
 - **Some infrastructure was skipped on purpose**: no Kubernetes, service mesh
