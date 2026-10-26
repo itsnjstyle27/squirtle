@@ -56,9 +56,9 @@ function Recenter({ center, zoom, fitTo }: { center: [number, number]; zoom: num
   const fitKey = fitTo?.map((p) => p.join(",")).join(";");
   useEffect(() => {
     if (fitTo && fitTo.length >= 2) {
-      map.fitBounds(L.latLngBounds(fitTo), { padding: [48, 48], maxZoom: 16 });
+      map.fitBounds(L.latLngBounds(fitTo), { padding: [48, 48], maxZoom: 16, animate: false });
     } else {
-      map.setView(center, zoom);
+      map.setView(center, zoom, { animate: false }); // an animation can outlive the map (strict mode remount) and throw
     }
     // fitKey stands in for fitTo's contents
     // eslint-disable-next-line react-hooks/exhaustive-deps

@@ -53,7 +53,7 @@ func TestEventContracts(t *testing.T) {
 	lines := []PickedLine{{ProductID: "db-paneer", Qty: 2, PickedQty: 1}}
 	contracttest.ValidateEvent(t, "OrderPicked", 1, OrderPicked{OrderID: order, StoreID: "blr-hsr", Lines: lines})
 	contracttest.ValidateEvent(t, "OrderPacked", 1, OrderPacked{OrderID: order, StoreID: "blr-hsr", Lines: lines})
-	contracttest.ValidateEvent(t, "RiderAssigned", 1, RiderAssigned{OrderID: order, StoreID: "blr-hsr", Rider: RiderRef{ID: "rider-hsr-1", Name: "Lokesh", Phone: "+91 90000 00009"}})
+	contracttest.ValidateEvent(t, "RiderAssigned", 1, RiderAssigned{OrderID: order, StoreID: "blr-hsr", Rider: RiderRef{ID: "rider-hsr-1", Name: "Lokesh", Phone: "+91 90000 00009"}, DeliveryCode: NewDeliveryCode()})
 	contracttest.ValidateEvent(t, "DeliveryStarted", 1, DeliveryStarted{OrderID: order, StoreID: "blr-hsr", RiderID: "rider-hsr-1", ETASeconds: 86})
 	contracttest.ValidateEvent(t, "RiderLocationUpdated", 1, RiderLocationUpdated{OrderID: order, RiderID: "rider-hsr-1", Lat: 12.91, Lng: 77.64, Progress: 0.4, ETASeconds: 50})
 	contracttest.ValidateEvent(t, "OrderDelivered", 1, OrderDelivered{OrderID: order, StoreID: "blr-hsr", RiderID: "rider-hsr-1", DeliveredAt: time.Now().UTC()})

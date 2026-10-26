@@ -133,7 +133,8 @@ gateway on :8080.
 5. **Hand to the store.** On `PAID` the saga confirms the hold (it no longer
    expires), moves the order to `PICKING` and publishes `OrderConfirmed`.
    fulfilment opens a pick task on the ops console's store floor.
-6. **Pick and pack.** Staff pick each line. Missing items trigger a partial
+6. **Pick and pack.** A store simulator does this on its own (`SIM_AUTO_STORE`,
+   `SIM_STEP` between stages), or staff can act first on the ops console. Each line is picked. Missing items trigger a partial
    refund automatically. Packing converts the hold: the held units leave
    stock, and a product the picker could not find drops to zero available
    until staff recount it.
@@ -141,7 +142,10 @@ gateway on :8080.
    lease. A unique index makes a double assignment impossible even if two
    assigners race. The simulator moves the rider; the customer watches a live
    map over SSE.
-8. **Delivered.** Each step changes the order's state in Postgres, writes an
+8. **Delivery code.** When a rider is assigned, the customer sees a 4-digit code
+   to read out at the door. The rider simulator hands over on arrival; a manual
+   hand-over on the ops console needs the code.
+9. **Delivered.** Each step changes the order's state in Postgres, writes an
    outbox row in the same transaction, and shows up in one Jaeger trace.
 
 A user can cancel until the bag is packed: the saga releases stock and

@@ -18,6 +18,10 @@
       "type": "string",
       "minLength": 1
     },
+    "delivery_code": {
+      "type": "string",
+      "description": "Handover code the customer reads out to the rider at the door."
+    },
     "rider": {
       "type": "object",
       "required": [

@@ -115,6 +115,14 @@ export function OrderView({ id }: { id: string }) {
           </section>
         )}
 
+        {o.delivery_code && (o.status === "RIDER_ASSIGNED" || o.status === "OUT_FOR_DELIVERY") && (
+          <section className="rounded-2xl border border-primary/30 bg-accent p-4 text-center" aria-label="Delivery code">
+            <span className="block text-xs font-bold uppercase tracking-wide text-muted-foreground">Delivery code</span>
+            <b className="my-1 block font-mono text-4xl tracking-[0.3em]">{o.delivery_code}</b>
+            <span className="text-xs text-muted-foreground">Tell this to your rider when they arrive. Do not share it before.</span>
+          </section>
+        )}
+
         <section className="rounded-2xl border bg-card p-4 text-sm">
           <h2 className="mb-2 font-extrabold">
             {o.items?.length ?? 0} item{o.items?.length === 1 ? "" : "s"} from {o.store.name}

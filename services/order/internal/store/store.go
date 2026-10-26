@@ -38,7 +38,7 @@ type Store struct{ DB *pgxpool.Pool }
 const orderCols = `id, user_id, customer_name, store_id, store_name, store_lat, store_lng,
 	address_label, address_line, address_lat, address_lng, status,
 	subtotal_paise, delivery_fee_paise, total_paise, refunded_paise, refund_requested_paise,
-	payment_intent_id, payment_due_at, eta_minutes, rider_id, rider_name, rider_phone,
+	payment_intent_id, payment_due_at, eta_minutes, rider_id, rider_name, rider_phone, delivery_code,
 	cancel_reason, trace_id, created_at, updated_at`
 
 func scanOrder(row pgx.Row) (domain.Order, error) {
@@ -47,7 +47,7 @@ func scanOrder(row pgx.Row) (domain.Order, error) {
 	err := row.Scan(&o.ID, &o.UserID, &o.CustomerName, &o.Store.ID, &o.Store.Name, &o.Store.Lat, &o.Store.Lng,
 		&o.Address.Label, &o.Address.Line, &o.Address.Lat, &o.Address.Lng, &o.Status,
 		&o.SubtotalPaise, &o.DeliveryFeePaise, &o.TotalPaise, &o.RefundedPaise, &o.RefundRequestedPaise,
-		&o.PaymentIntentID, &o.PaymentDueAt, &o.ETAMinutes, &riderID, &riderName, &riderPhone,
+		&o.PaymentIntentID, &o.PaymentDueAt, &o.ETAMinutes, &riderID, &riderName, &riderPhone, &o.DeliveryCode,
 		&o.CancelReason, &o.TraceID, &o.CreatedAt, &o.UpdatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return o, ErrNotFound
@@ -288,9 +288,10 @@ func (s *Store) SetPaymentIntent(ctx context.Context, tx pgx.Tx, o *domain.Order
 	return err
 }
 
-// SetRider records the assigned rider.
-func (s *Store) SetRider(ctx context.Context, tx pgx.Tx, o *domain.Order, r domain.Rider) error {
-	_, err := tx.Exec(ctx, `UPDATE orders SET rider_id = $2, rider_name = $3, rider_phone = $4 WHERE id = $1`, o.ID, r.ID, r.Name, r.Phone)
+// SetRider records the assigned rider and the delivery code for the customer.
+func (s *Store) SetRider(ctx context.Context, tx pgx.Tx, o *domain.Order, r domain.Rider, deliveryCode string) error {
+	_, err := tx.Exec(ctx, `UPDATE orders SET rider_id = $2, rider_name = $3, rider_phone = $4, delivery_code = NULLIF($5, '') WHERE id = $1`,
+		o.ID, r.ID, r.Name, r.Phone, deliveryCode)
 	o.Rider = &r
 	return err
 }

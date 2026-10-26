@@ -4,8 +4,11 @@ package domain
 
 import (
 	"cmp"
+	"crypto/rand"
 	"errors"
+	"fmt"
 	"math"
+	"math/big"
 	"slices"
 	"time"
 )
@@ -16,6 +19,7 @@ var (
 	ErrWrongState    = errors.New("not allowed in the current state")
 	ErrUnmarkedItems = errors.New("mark every item as picked or missing first")
 	ErrBadQty        = errors.New("picked_qty must be between 0 and the ordered qty")
+	ErrWrongCode     = errors.New("that is not the delivery code for this order")
 )
 
 // Pick task statuses.
@@ -170,11 +174,12 @@ type RiderRef struct {
 	Phone string `json:"phone"`
 }
 
-// RiderAssigned v1.
+// RiderAssigned v1. DeliveryCode is the handover code for the customer.
 type RiderAssigned struct {
-	OrderID string   `json:"order_id"`
-	StoreID string   `json:"store_id"`
-	Rider   RiderRef `json:"rider"`
+	OrderID      string   `json:"order_id"`
+	StoreID      string   `json:"store_id"`
+	Rider        RiderRef `json:"rider"`
+	DeliveryCode string   `json:"delivery_code,omitempty"`
 }
 
 // DeliveryStarted v1.
@@ -228,4 +233,13 @@ type OrderConfirmed struct {
 type OrderCancelled struct {
 	OrderID string `json:"order_id"`
 	Reason  string `json:"reason"`
+}
+
+// NewDeliveryCode returns a random 4-digit handover code.
+func NewDeliveryCode() string {
+	n, err := rand.Int(rand.Reader, big.NewInt(10_000))
+	if err != nil {
+		return "4821" // crypto/rand does not fail in practice
+	}
+	return fmt.Sprintf("%04d", n.Int64())
 }

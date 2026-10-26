@@ -283,7 +283,9 @@ services:
       <<: *go-env
       DATABASE_URL: postgres://fulfilment:${DB_PASSWORD_FULFILMENT:-fulfilment_dev}@postgres:5432/fulfilment?sslmode=disable
       SIM_SPEED_KMH: ${SIM_SPEED_KMH:-30}
-      SIM_AUTO_DELIVER: ${SIM_AUTO_DELIVER:-false}
+      SIM_AUTO_DELIVER: ${SIM_AUTO_DELIVER:-true}   # rider hands over on arrival
+      SIM_AUTO_STORE: ${SIM_AUTO_STORE:-true}       # picking, packing and departure happen on their own
+      SIM_STEP: ${SIM_STEP:-6s}                      # pause between those stages
     depends_on:
       postgres: { condition: service_healthy }
       redpanda-init: { condition: service_completed_successfully }

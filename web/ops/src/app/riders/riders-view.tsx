@@ -7,6 +7,7 @@ import { toast } from "sonner";
 import { MapView, type MapMarker } from "@/components/map";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { api } from "@/lib/api";
@@ -106,13 +107,10 @@ export function RidersView() {
                     <Bike /> Start delivery
                   </Button>
                 ) : (
-                  <Button
-                    variant={p && p.progress >= 1 ? "default" : "outline"}
-                    onClick={() => act.mutate(`/v1/ops/deliveries/${d.order_id}/deliver`, { onSuccess: () => toast.success("Delivered") })}
-                    disabled={act.isPending}
-                  >
-                    <CheckCircle2 /> {p && p.progress >= 1 ? "Arrived: mark delivered" : `Mark delivered${p ? ` (${p.eta}s away)` : ""}`}
-                  </Button>
+                  <HandOver orderId={d.order_id} arrived={!!p && p.progress >= 1} etaSeconds={p?.eta} onDone={() => {
+                    qc.invalidateQueries({ queryKey: ["riders", storeId] });
+                    qc.invalidateQueries({ queryKey: ["deliveries", storeId] });
+                  }} />
                 )}
               </div>
             );
@@ -147,5 +145,39 @@ export function RidersView() {
         </Table>
       </div>
     </div>
+  );
+}
+
+/** The rider's last step: the customer reads out their delivery code. */
+function HandOver({ orderId, arrived, etaSeconds, onDone }: { orderId: string; arrived: boolean; etaSeconds?: number; onDone: () => void }) {
+  const [code, setCode] = useState("");
+  const deliver = useMutation({
+    mutationFn: () => api(`/v1/ops/deliveries/${orderId}/deliver`, { method: "POST", json: { code } }),
+    onSuccess: () => {
+      toast.success("Delivered");
+      onDone();
+    },
+    onError: (e) => toast.error(e instanceof Error ? e.message : "Could not hand over"),
+  });
+  return (
+    <form
+      className="flex gap-2"
+      onSubmit={(e) => {
+        e.preventDefault();
+        deliver.mutate();
+      }}
+    >
+      <Input
+        value={code}
+        onChange={(e) => setCode(e.target.value.replace(/\D/g, "").slice(0, 4))}
+        inputMode="numeric"
+        placeholder="Delivery code"
+        aria-label="Delivery code from the customer"
+        className="font-mono"
+      />
+      <Button type="submit" variant={arrived ? "default" : "outline"} disabled={deliver.isPending || code.length !== 4}>
+        <CheckCircle2 /> {arrived ? "Hand over" : `Hand over${etaSeconds !== undefined ? ` (${etaSeconds}s away)` : ""}`}
+      </Button>
+    </form>
   );
 }

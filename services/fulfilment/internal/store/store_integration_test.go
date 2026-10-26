@@ -4,6 +4,7 @@ package store_test
 
 import (
 	"context"
+	"errors"
 	"log"
 	"os"
 	"sync"
@@ -108,6 +109,9 @@ func TestDeliveryLifecycleFreesTheRider(t *testing.T) {
 	must(t, st.StartDelivery(ctx, id, 30))
 	if err := st.StartDelivery(ctx, id, 30); err == nil {
 		t.Fatal("starting twice must fail")
+	}
+	if err := st.DeliverWithCode(ctx, id, "0000"); err == nil || !errors.Is(err, domain.ErrWrongCode) {
+		t.Fatalf("wrong code accepted: %v", err)
 	}
 	must(t, st.Deliver(ctx, id))
 	task, err := st.Task(ctx, id)

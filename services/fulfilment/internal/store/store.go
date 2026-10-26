@@ -5,8 +5,10 @@ package store
 
 import (
 	"context"
+	"crypto/subtle"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -362,15 +364,17 @@ func (s *Store) assignOne(ctx context.Context, orderID string) (bool, error) {
 			if tag.RowsAffected() == 0 {
 				continue // lost the race for this rider; try the next nearest
 			}
+			code := domain.NewDeliveryCode()
 			if _, err := tx.Exec(ctx, `
-				INSERT INTO deliveries (order_id, rider_id, status, from_lat, from_lng, to_lat, to_lng)
-				VALUES ($1, $2, 'ASSIGNED', $3, $4, $5, $6)`,
-				orderID, r.ID, t.StoreLat, t.StoreLng, t.AddressLat, t.AddressLng); err != nil {
+				INSERT INTO deliveries (order_id, rider_id, status, from_lat, from_lng, to_lat, to_lng, delivery_code)
+				VALUES ($1, $2, 'ASSIGNED', $3, $4, $5, $6, $7)`,
+				orderID, r.ID, t.StoreLat, t.StoreLng, t.AddressLat, t.AddressLng, code); err != nil {
 				return err
 			}
 			ok = true
 			return emit(ctx, tx, orderID, "RiderAssigned", domain.RiderAssigned{
 				OrderID: orderID, StoreID: t.StoreID, Rider: domain.RiderRef{ID: r.ID, Name: r.Name, Phone: r.Phone},
+				DeliveryCode: code,
 			})
 		}
 		return nil // nobody free right now; try again on the next tick
@@ -444,6 +448,47 @@ func (s *Store) StartDelivery(ctx context.Context, orderID string, speedKmh floa
 			OrderID: orderID, StoreID: storeID, RiderID: d.RiderID, ETASeconds: int(dur.Seconds()),
 		})
 	})
+}
+
+// DeliverWithCode hands the order over when the code the customer reads out
+// matches. Deliveries created before codes existed have none and always match.
+func (s *Store) DeliverWithCode(ctx context.Context, orderID, code string) error {
+	var want string
+	err := s.DB.QueryRow(ctx, `SELECT delivery_code FROM deliveries WHERE order_id = $1`, orderID).Scan(&want)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return domain.ErrNotFound
+	}
+	if err != nil {
+		return err
+	}
+	if want != "" && subtle.ConstantTimeCompare([]byte(want), []byte(strings.TrimSpace(code))) != 1 {
+		return domain.ErrWrongCode
+	}
+	return s.Deliver(ctx, orderID)
+}
+
+// DueTasks returns orders whose pick task has sat in status for at least wait.
+func (s *Store) DueTasks(ctx context.Context, status string, wait time.Duration) ([]string, error) {
+	rows, err := s.DB.Query(ctx, `
+		SELECT order_id FROM pick_tasks
+		WHERE status = $1 AND updated_at < now() - make_interval(secs => $2)
+		ORDER BY updated_at LIMIT 20`, status, wait.Seconds())
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[string])
+}
+
+// DueDepartures returns assigned deliveries whose rider has waited at least wait.
+func (s *Store) DueDepartures(ctx context.Context, wait time.Duration) ([]string, error) {
+	rows, err := s.DB.Query(ctx, `
+		SELECT order_id FROM deliveries
+		WHERE status = 'ASSIGNED' AND assigned_at < now() - make_interval(secs => $1)
+		ORDER BY assigned_at LIMIT 20`, wait.Seconds())
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[string])
 }
 
 // Deliver completes a delivery and frees the rider (who rides back to the

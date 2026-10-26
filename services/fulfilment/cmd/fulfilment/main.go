@@ -25,6 +25,8 @@ func main() {
 		brokers := e.List("KAFKA_BROKERS", []string{"localhost:19092"})
 		speed := float64(e.Int("SIM_SPEED_KMH", 30))
 		autoDeliver := e.Bool("SIM_AUTO_DELIVER", false)
+		autoStore := e.Bool("SIM_AUTO_STORE", false)
+		step := e.Duration("SIM_STEP", 6*time.Second)
 		if err := a.CheckConfig(); err != nil {
 			return err
 		}
@@ -55,6 +57,9 @@ func main() {
 
 		assigner := jobs.NewAssigner(st, a.Log)
 		a.Go("rider-assigner", assigner.Run)
+		if autoStore {
+			a.Go("store-simulator", (&jobs.StoreSim{Store: st, Log: a.Log, Step: step, SpeedKmh: speed, OnPacked: assigner.Wake}).Run)
+		}
 		a.Go("rider-simulator", (&jobs.Simulator{Store: st, Log: a.Log, AutoDeliver: autoDeliver, OnDelivered: assigner.Wake}).Run)
 
 		consumer, err := kafka.NewConsumer(kafka.Config{Brokers: brokers, ClientID: "fulfilment"}, kafka.ConsumerConfig{

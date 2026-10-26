@@ -58,6 +58,81 @@ func (a *Assigner) Run(ctx context.Context) error {
 	}
 }
 
+// StoreSim plays the store staff and the rider's first leg so a demo order
+// moves on its own: it starts picking, finds every item, packs the bag, and
+// sends the rider out, pausing Step between stages so each one is visible
+// on the ops console. Staff can still act first; a stage someone else
+// already moved is skipped.
+type StoreSim struct {
+	Store    *store.Store
+	Log      *slog.Logger
+	Step     time.Duration
+	SpeedKmh float64
+	OnPacked func()
+}
+
+// Run simulates until ctx is cancelled.
+func (s *StoreSim) Run(ctx context.Context) error {
+	t := time.NewTicker(time.Second)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-t.C:
+		}
+		s.tick(ctx)
+	}
+}
+
+func (s *StoreSim) tick(ctx context.Context) {
+	each := func(stage string, ids []string, err error, fn func(id string) error) {
+		if err != nil {
+			if ctx.Err() == nil {
+				s.Log.WarnContext(ctx, "store simulator query failed", slog.String("stage", stage), slog.Any("error", err))
+			}
+			return
+		}
+		for _, id := range ids {
+			if err := fn(id); err != nil && !errors.Is(err, domain.ErrWrongState) && ctx.Err() == nil {
+				s.Log.WarnContext(ctx, "store simulator step failed", slog.String("stage", stage), slog.String("order_id", id), slog.Any("error", err))
+			}
+		}
+	}
+	ids, err := s.Store.DueTasks(ctx, domain.TaskQueued, s.Step)
+	each("start picking", ids, err, func(id string) error { return s.Store.StartPicking(ctx, id) })
+
+	ids, err = s.Store.DueTasks(ctx, domain.TaskPicking, s.Step)
+	each("finish picking", ids, err, func(id string) error {
+		t, err := s.Store.Task(ctx, id)
+		if err != nil {
+			return err
+		}
+		for _, it := range t.Items {
+			if it.PickedQty == nil {
+				if err := s.Store.SetPicked(ctx, id, it.ProductID, it.Qty); err != nil {
+					return err
+				}
+			}
+		}
+		return s.Store.CompletePicking(ctx, id)
+	})
+
+	ids, err = s.Store.DueTasks(ctx, domain.TaskPicked, s.Step)
+	each("pack", ids, err, func(id string) error {
+		if err := s.Store.Pack(ctx, id); err != nil {
+			return err
+		}
+		if s.OnPacked != nil {
+			s.OnPacked()
+		}
+		return nil
+	})
+
+	ids, err = s.Store.DueDepartures(ctx, s.Step)
+	each("start delivery", ids, err, func(id string) error { return s.Store.StartDelivery(ctx, id, s.SpeedKmh) })
+}
+
 // Simulator moves riders on the road once a second and, optionally,
 // completes deliveries when the rider reaches the door.
 type Simulator struct {

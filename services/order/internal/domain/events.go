@@ -109,8 +109,9 @@ type OrderPacked struct {
 
 // RiderAssignedEvent is consumed to record the rider.
 type RiderAssignedEvent struct {
-	OrderID string `json:"order_id"`
-	Rider   Rider  `json:"rider"`
+	OrderID      string `json:"order_id"`
+	Rider        Rider  `json:"rider"`
+	DeliveryCode string `json:"delivery_code"`
 }
 
 // FulfilmentStep covers DeliveryStarted and OrderDelivered.

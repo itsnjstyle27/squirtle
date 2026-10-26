@@ -86,6 +86,8 @@ export type Order = {
   payment_due_at: string | null;
   eta_minutes: number;
   rider: { id: string; name: string; phone: string } | null;
+  /** 4-digit code to read out to the rider at the door; set once a rider is assigned. */
+  delivery_code: string | null;
   cancel_reason: string | null;
   trace_id: string | null;
   created_at: string;

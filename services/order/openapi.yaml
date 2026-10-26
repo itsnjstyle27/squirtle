@@ -351,6 +351,11 @@ components:
               type: string
             phone:
               type: string
+        delivery_code:
+          type:
+          - string
+          - 'null'
+          description: 4-digit code the customer reads out to the rider; set once a rider is assigned.
         cancel_reason:
           type:
           - string

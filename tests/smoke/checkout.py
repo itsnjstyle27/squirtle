@@ -123,26 +123,22 @@ def scenario_paid(c: Customer, full: bool, staff: str) -> None:
 
 
 def drive_fulfilment(c: Customer, o: dict, staff: str) -> None:
+    """Hands off: the store simulator picks, packs and sends the rider on its own
+    (SIM_AUTO_STORE), and the ride completes on arrival (SIM_AUTO_DELIVER)."""
     oid = o["id"]
-    deadline = time.time() + 20
-    while time.time() < deadline:
-        picks = call("GET", f"/v1/ops/picks?store_id={STORE}", staff)["picks"]
-        if any(p["order_id"] == oid for p in picks):
-            break
-        time.sleep(0.5)
-    call("POST", f"/v1/ops/picks/{oid}/start", staff, {})
-    for item in o["items"]:
-        call("POST", f"/v1/ops/picks/{oid}/items/{item['product_id']}", staff, {"picked_qty": item["qty"]})
-    call("POST", f"/v1/ops/picks/{oid}/complete", staff, {})
-    call("POST", f"/v1/ops/picks/{oid}/pack", staff, {})
-    o = wait_status(c.token, oid, {"RIDER_ASSIGNED"})
-    check(o["rider"] is not None, f"rider {o['rider']['name']} assigned after packing")
-    call("POST", f"/v1/ops/deliveries/{oid}/start", staff, {})
-    wait_status(c.token, oid, {"OUT_FOR_DELIVERY"})
-    check(True, "out for delivery")
-    call("POST", f"/v1/ops/deliveries/{oid}/deliver", staff, {})
-    o = wait_status(c.token, oid, {"DELIVERED"})
-    check(o["status"] == "DELIVERED", "delivered")
+    o = wait_status(c.token, oid, {"RIDER_ASSIGNED"}, timeout=90)
+    check(o["rider"] is not None, f"rider {o['rider']['name']} assigned with nobody touching the ops console")
+    code = o["delivery_code"]
+    check(bool(code) and len(code) == 4 and code.isdigit(), "customer gets a 4-digit delivery code")
+    o = wait_status(c.token, oid, {"OUT_FOR_DELIVERY"}, timeout=60)
+    check(True, "rider left the store on its own")
+    try:
+        call("POST", f"/v1/ops/deliveries/{oid}/deliver", staff, {"code": "x" + code[1:]})
+        check(False, "a wrong code must be refused")
+    except ApiError as e:
+        check(e.status == 422, "handing over with a wrong code is refused (422)")
+    o = wait_status(c.token, oid, {"DELIVERED"}, timeout=120)
+    check(o["status"] == "DELIVERED", "delivered on arrival")
 
 
 def scenario_declined(c: Customer) -> None:

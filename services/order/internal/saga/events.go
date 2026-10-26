@@ -156,7 +156,7 @@ func (s *Saga) onEvent(ctx context.Context, tx pgx.Tx, o *domain.Order, env even
 		if err := env.Decode(&e); err != nil {
 			return kafka.Permanent(err)
 		}
-		if err := s.Store.SetRider(ctx, tx, o, e.Rider); err != nil {
+		if err := s.Store.SetRider(ctx, tx, o, e.Rider, e.DeliveryCode); err != nil {
 			return err
 		}
 		return s.Store.Transition(ctx, tx, o, domain.RiderAssigned, domain.ReasonRiderAssigned)

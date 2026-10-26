@@ -195,7 +195,8 @@ paths:
   /v1/ops/deliveries/{orderID}/deliver:
     post:
       operationId: markDelivered
-      summary: Handed over (publishes OrderDelivered; the rider is free again)
+      summary: Handed over with the customer's delivery code (publishes OrderDelivered; the rider is free again)
+      description: In the demo the rider simulator does this itself on arrival (SIM_AUTO_DELIVER).
       parameters:
       - name: orderID
         in: path
@@ -203,9 +204,26 @@ paths:
         schema:
           type: string
           format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - code
+              properties:
+                code:
+                  type: string
       responses:
         '200':
           description: OK
+        '422':
+          description: wrong-delivery-code
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '409':
           $ref: '#/components/responses/Problem'
 components:

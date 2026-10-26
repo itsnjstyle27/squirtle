@@ -199,6 +199,7 @@ type Order struct {
 	PaymentDueAt         *time.Time     `json:"payment_due_at"`
 	ETAMinutes           int            `json:"eta_minutes"`
 	Rider                *Rider         `json:"rider"`
+	DeliveryCode         *string        `json:"delivery_code"`
 	CancelReason         *string        `json:"cancel_reason"`
 	TraceID              *string        `json:"trace_id"`
 	CreatedAt            time.Time      `json:"created_at"`
