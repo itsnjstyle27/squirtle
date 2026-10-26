@@ -101,7 +101,7 @@ against these schemas in contract tests.
 |---|---|---|---|---|
 | OrderCreated | order | order.events | order_id | Order accepted with priced lines |
 | OrderStatusChanged | order | order.events | order_id | Any state transition (drives live UIs) |
-| OrderConfirmed | order | order.events | order_id | Paid, hold confirmed: the store should pick it |
+| OrderConfirmed | order | order.events | order_id | Paid online or cash on delivery, hold confirmed: the store should pick it. Carries placement time, payment method, total, tip, instructions and door details |
 | OrderCancelled | order | order.events | order_id | Ended without delivery (user, stockout, payment failure, hold expiry) |
 | StockReserved | inventory | inventory.events | store_id | Hold placed for an order (5 min TTL) |
 | StockReservationFailed | inventory | inventory.events | store_id | Not enough stock for some line |
@@ -111,7 +111,7 @@ against these schemas in contract tests.
 | RefundIssued | payment | payment.events | order_id | Full or partial refund done (carries the running total) |
 | OrderPicked | fulfilment | fulfilment.events | order_id | Picker finished; lists picked quantities |
 | OrderPacked | fulfilment | fulfilment.events | order_id | Bag sealed, ready for a rider |
-| RiderAssigned | fulfilment | fulfilment.events | order_id | A rider holds the lease for this order |
+| RiderAssigned | fulfilment | fulfilment.events | order_id | A rider holds the lease for this order; carries the customer's 4-digit delivery code |
 | DeliveryStarted | fulfilment | fulfilment.events | order_id | Rider left the store |
 | RiderLocationUpdated | fulfilment | fulfilment.events | order_id | Simulated GPS ping |
 | OrderDelivered | fulfilment | fulfilment.events | order_id | Handed to the customer |
@@ -131,6 +131,7 @@ stateDiagram-v2
   CREATED --> STOCK_RESERVED: reserve ok
   CREATED --> CANCELLED: out of stock / user
   STOCK_RESERVED --> PAYMENT_PENDING: intent created
+  STOCK_RESERVED --> PICKING: cash on delivery, hold confirmed
   STOCK_RESERVED --> PAYMENT_FAILED: hold expired
   STOCK_RESERVED --> CANCELLED: user (release)
   PAYMENT_PENDING --> PAID: PaymentSucceeded
@@ -183,6 +184,25 @@ Time-based compensation:
   or cancels the intent first if payment is pending.
 - **Late payment.** `PaymentSucceeded` for an order that already failed or
   was cancelled triggers a full refund.
+
+### Checkout pricing, cash on delivery and refunds
+
+The bill is computed only on the server, by one pure function (`domain.Quote`)
+used by both `POST /v1/orders/quote` (the cart page) and `POST /v1/orders`:
+catalog prices, then delivery (free from ₹199), handling, small cart (below
+₹99) and late night (11 pm to 6 am) fees, a coupon and the tip. A CHECK
+constraint keeps the stored bill consistent.
+
+Cash on delivery skips payment: after `reserve_stock` the saga queues
+`confirm_hold` straight away and the order moves `STOCK_RESERVED → PICKING`.
+Amounts that an online order would get back (missing items, cancellation) are
+waived from the cash to collect instead of refunded. fulfilment computes the
+same cash due from its own pick results and will not hand a cash order over
+until the rider confirms the cash, and never without the customer's code.
+
+After delivery, `POST /v1/orders/{id}/issues` refunds missing, damaged,
+wrong or expired items within 48 hours, once per item, through the same
+refund task. See [ADR-0006](adr/0006-checkout-pricing-cod-and-refunds.md).
 
 ### Hold lifecycle
 

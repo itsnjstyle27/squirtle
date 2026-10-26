@@ -63,6 +63,29 @@ paths:
                       qty:
                         type: integer
                         minimum: 1
+                coupon_code: &id001
+                  type: string
+                tip_paise:
+                  type: integer
+                  minimum: 0
+                  maximum: 20000
+                payment_method:
+                  enum:
+                  - online
+                  - cod
+                  default: online
+                instructions:
+                  type: array
+                  items:
+                    enum:
+                    - no_bell
+                    - leave_at_door
+                    - leave_with_guard
+                    - no_call
+                    - pet_at_home
+                delivery_note:
+                  type: string
+                  maxLength: 140
       responses:
         '201':
           description: Created (status CREATED)
@@ -75,13 +98,13 @@ paths:
         '400':
           $ref: '#/components/responses/Problem'
         '409':
-          description: Product unavailable or the address is served by another store
+          description: product-unavailable, store-mismatch or max-per-order
           content:
             application/problem+json:
               schema:
                 $ref: '#/components/schemas/Problem'
         '422':
-          description: Unknown address or outside every store's radius
+          description: unknown-address, not-serviceable or coupon-invalid
           content:
             application/problem+json:
               schema:
@@ -92,6 +115,8 @@ paths:
             application/problem+json:
               schema:
                 $ref: '#/components/schemas/Problem'
+      description: The bill is recomputed from catalog prices with the same rules as /v1/orders/quote.
+        Cash on delivery skips online payment.
   /v1/orders/{id}:
     get:
       operationId: getOrder
@@ -224,6 +249,148 @@ paths:
                     type: array
                     items:
                       $ref: '#/components/schemas/SagaTask'
+  /v1/orders/quote:
+    post:
+      operationId: quoteOrder
+      summary: 'Price a cart exactly as placing the order would: fees, coupon, tip, offers'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                items:
+                  type: array
+                  minItems: 1
+                  items:
+                    type: object
+                    properties:
+                      product_id: *id001
+                      qty:
+                        type: integer
+                        minimum: 1
+                    required:
+                    - product_id
+                    - qty
+                coupon_code: *id001
+                tip_paise: &id004
+                  type: integer
+              required:
+              - items
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  bill:
+                    $ref: '#/components/schemas/Bill'
+                  offers:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Offer'
+                  coupon_error: &id003
+                    type:
+                    - string
+                    - 'null'
+        '400': &id002
+          $ref: '#/components/responses/Problem'
+        '409': *id002
+  /v1/checkout/options:
+    get:
+      operationId: getCheckoutOptions
+      summary: Tip buttons, delivery instructions, issue kinds, payment methods and the fee policy
+      responses:
+        '200':
+          description: OK
+  /v1/orders/{id}/rating:
+    post:
+      operationId: rateOrder
+      summary: Rate a delivered order (once) and its rider
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema: *id001
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                stars:
+                  type: integer
+                  minimum: 1
+                  maximum: 5
+                rider_stars:
+                  type: integer
+                  minimum: 1
+                  maximum: 5
+                comment:
+                  type: string
+                  maxLength: 280
+              required:
+              - stars
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Order'
+        '409': *id002
+  /v1/orders/{id}/issues:
+    post:
+      operationId: reportIssue
+      summary: Report missing, damaged, wrong or expired items within 48 h of delivery; each item is refunded
+        once
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema: *id001
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                kind:
+                  enum:
+                  - missing
+                  - damaged
+                  - wrong_item
+                  - expired
+                note:
+                  type: string
+                  maxLength: 280
+                items:
+                  type: array
+                  minItems: 1
+                  items:
+                    type: object
+                    properties:
+                      product_id: *id001
+                      qty:
+                        type: integer
+                        minimum: 1
+              required:
+              - kind
+              - items
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Order'
+        '409': *id002
+        '422': *id002
 components:
   securitySchemes:
     bearer:
@@ -320,6 +487,11 @@ components:
               type: number
             lng:
               type: number
+            house: *id001
+            floor: *id001
+            landmark: *id001
+            receiver_name: *id001
+            receiver_phone: *id001
         subtotal_paise:
           type: integer
         delivery_fee_paise:
@@ -351,11 +523,7 @@ components:
               type: string
             phone:
               type: string
-        delivery_code:
-          type:
-          - string
-          - 'null'
-          description: 4-digit code the customer reads out to the rider; set once a rider is assigned.
+        delivery_code: *id003
         cancel_reason:
           type:
           - string
@@ -407,6 +575,50 @@ components:
               at:
                 type: string
                 format: date-time
+        mrp_total_paise: *id004
+        handling_fee_paise: *id004
+        small_cart_fee_paise: *id004
+        late_night_fee_paise: *id004
+        coupon_discount_paise: *id004
+        item_discount_paise: *id004
+        tip_paise: *id004
+        amount_to_collect_paise: *id004
+        coupon_code: *id003
+        payment_method:
+          enum:
+          - online
+          - cod
+        instructions:
+          type: array
+          items: *id001
+        delivery_note: *id001
+        rating:
+          type:
+          - object
+          - 'null'
+          properties:
+            stars: *id004
+            rider_stars:
+              type:
+              - integer
+              - 'null'
+            comment: *id001
+            at:
+              type: string
+              format: date-time
+        issues:
+          type: array
+          items:
+            type: object
+            properties:
+              product_id: *id001
+              qty: *id004
+              kind: *id001
+              note: *id001
+              refund_paise: *id004
+              at:
+                type: string
+                format: date-time
     SagaTask:
       type: object
       properties:
@@ -442,3 +654,37 @@ components:
           type:
           - string
           - 'null'
+    Bill:
+      type: object
+      properties:
+        item_total_paise: *id004
+        mrp_total_paise: *id004
+        delivery_fee_paise: *id004
+        handling_fee_paise: *id004
+        small_cart_fee_paise: *id004
+        late_night_fee_paise: *id004
+        coupon_discount_paise: *id004
+        item_discount_paise: *id004
+        tip_paise: *id004
+        total_paise: *id004
+        savings_paise: *id004
+        free_delivery_gap_paise: *id004
+        small_cart_gap_paise: *id004
+        coupon_code: *id001
+    Offer:
+      type: object
+      properties:
+        code: *id001
+        title: *id001
+        description: *id001
+        kind:
+          enum:
+          - flat
+          - percent
+          - free_delivery
+        min_item_total_paise: *id004
+        first_order_only: &id005
+          type: boolean
+        applicable: *id005
+        reason: *id001
+        saving_paise: *id004

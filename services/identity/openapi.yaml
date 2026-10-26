@@ -151,7 +151,7 @@ paths:
       summary: Save an address
       parameters:
       - $ref: '#/components/parameters/IdempotencyKey'
-      requestBody:
+      requestBody: &id003
         required: true
         content:
           application/json:
@@ -171,6 +171,16 @@ paths:
                   type: number
                 lng:
                   type: number
+                house:
+                  type: string
+                  description: Flat / house no. / building
+                floor: &id001
+                  type: string
+                landmark: *id001
+                receiver_name: *id001
+                receiver_phone:
+                  type: string
+                  description: 10-digit Indian mobile, +91 optional
       responses:
         '201':
           description: Created
@@ -184,7 +194,7 @@ paths:
     delete:
       operationId: deleteAddress
       summary: Delete an address
-      parameters:
+      parameters: &id002
       - name: id
         in: path
         required: true
@@ -196,6 +206,21 @@ paths:
           description: Deleted
         '404':
           $ref: '#/components/responses/Problem'
+    put:
+      operationId: updateAddress
+      summary: Replace a saved address
+      parameters: *id002
+      requestBody: *id003
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Address'
+        '400': &id004
+          $ref: '#/components/responses/Problem'
+        '404': *id004
 components:
   securitySchemes:
     bearer:
@@ -278,3 +303,8 @@ components:
         created_at:
           type: string
           format: date-time
+        house: *id001
+        floor: *id001
+        landmark: *id001
+        receiver_name: *id001
+        receiver_phone: *id001

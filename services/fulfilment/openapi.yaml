@@ -195,8 +195,9 @@ paths:
   /v1/ops/deliveries/{orderID}/deliver:
     post:
       operationId: markDelivered
-      summary: Handed over with the customer's delivery code (publishes OrderDelivered; the rider is free again)
-      description: In the demo the rider simulator does this itself on arrival (SIM_AUTO_DELIVER).
+      summary: Handed over with the customer's delivery code (publishes OrderDelivered; the rider is free
+        again)
+      description: Needs the customer's 4-digit code, and for a cash on delivery order the cash confirmed.
       parameters:
       - name: orderID
         in: path
@@ -215,11 +216,14 @@ paths:
               properties:
                 code:
                   type: string
+                cash_collected:
+                  type: boolean
+                  description: Required for a cash on delivery order
       responses:
         '200':
           description: OK
         '422':
-          description: wrong-delivery-code
+          description: wrong-delivery-code, or collect-cash for a cash order
           content:
             application/problem+json:
               schema:
@@ -310,6 +314,8 @@ components:
                 type:
                 - integer
                 - 'null'
+              unit_price_paise: &id001
+                type: integer
         delivery:
           type:
           - object
@@ -325,3 +331,25 @@ components:
               type: string
             rider_name:
               type: string
+        placed_at:
+          type: string
+          format: date-time
+          description: When the customer placed the order (SLA clock)
+        payment_method:
+          enum:
+          - online
+          - cod
+        total_paise: *id001
+        tip_paise: *id001
+        cash_to_collect_paise:
+          type: integer
+          description: 'Cash on delivery: total less missing items'
+        instructions:
+          type: array
+          items: &id002
+            type: string
+        delivery_note: *id002
+        address_house: *id002
+        address_floor: *id002
+        address_landmark: *id002
+        receiver_phone: *id002

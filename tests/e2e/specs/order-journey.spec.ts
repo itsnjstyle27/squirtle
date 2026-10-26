@@ -3,9 +3,10 @@ import { expect, test, type Page } from "@playwright/test";
 const CUSTOMER = process.env.CUSTOMER_URL ?? "http://localhost:3000";
 const OPS = process.env.OPS_URL ?? "http://localhost:3001";
 
-// One real order, end to end, across both apps and all nine services:
-// browse → cart → checkout → pay, then the store and rider simulators take over:
-// pick → pack → rider assigned (delivery code) → on the way → delivered.
+// One real order, end to end, across both apps and all nine services, with
+// every store and rider step done by hand:
+// browse → cart → checkout (address, tip, instruction) → pay → pick → pack →
+// rider app (pick up, delivery code) → delivered → rating.
 test("an order goes from the shelf to the customer's door", async ({ browser }) => {
   const customer = await (await browser.newContext()).newPage();
   const ops = await (await browser.newContext()).newPage();
@@ -15,7 +16,7 @@ test("an order goes from the shelf to the customer's door", async ({ browser }) 
     await customer.goto(CUSTOMER);
     await customer.getByRole("dialog").getByText("Indiranagar, 100 Feet Road").click();
     await expect(customer.getByText(/Delivery in \d+ minutes/)).toBeVisible();
-    await expect(customer.getByRole("heading", { name: "Shop by category" })).toBeVisible();
+    await expect(customer.getByRole("heading", { name: "Grocery & Kitchen" })).toBeVisible();
   });
 
   await test.step("adding to cart asks the customer to sign in, then adds", async () => {
@@ -29,42 +30,71 @@ test("an order goes from the shelf to the customer's door", async ({ browser }) 
   });
 
   let orderId = "";
-  await test.step("checkout with a new address", async () => {
+  await test.step("checkout: address, tip and instructions, then pay online", async () => {
     await customer.getByRole("button", { name: /Cart, 2 items/ }).click();
     await customer.getByRole("button", { name: /Proceed/ }).click();
     await expect(customer).toHaveURL(/\/checkout$/);
-    await customer.getByRole("button", { name: "Add new" }).click();
-    await customer.getByLabel("Flat, building, street").fill("Flat 7C, E2E Towers, 100 Feet Road");
-    await customer.getByRole("button", { name: "Save address" }).click();
-    await customer.getByRole("button", { name: /Place order/ }).click();
+    await expect(customer.getByRole("heading", { name: "Bill details" })).toBeVisible();
+
+    await customer.getByRole("button", { name: "Add", exact: true }).click();
+    const form = customer.getByRole("dialog");
+    await form.getByLabel(/Flat \/ House no/).fill("Flat 7C, E2E Towers");
+    await form.getByLabel(/Nearby landmark/).fill("Opposite the park");
+    await form.getByRole("button", { name: "Save address" }).click();
+    await expect(customer.getByText("Delivering to Home")).toBeVisible();
+
+    await customer.getByRole("button", { name: "Avoid ringing the bell" }).click();
+    await customer.getByRole("button", { name: "₹20", exact: true }).click();
+    await expect(customer.getByText("Tip for your rider")).toBeVisible();
+
+    await customer.getByRole("button", { name: /Proceed to pay/ }).click();
+    // Straight from checkout, the order page opens the payment page.
+    await expect(customer).toHaveURL(/\/pay\/[0-9a-f-]{36}$/, { timeout: 30_000 });
+    await customer.getByRole("button", { name: "Pay successfully" }).click();
     await expect(customer).toHaveURL(/\/orders\/[0-9a-f-]{36}$/);
     orderId = customer.url().split("/").pop()!;
+    await expect(customer.getByRole("heading", { name: "Packing your order" })).toBeVisible({ timeout: 45_000 });
   });
 
-  await test.step("pay on the sandbox page; the saga hands the order to the store", async () => {
-    await customer.getByRole("link", { name: /^Pay ₹/ }).click();
-    await customer.getByRole("button", { name: "Pay successfully" }).click();
-    await expect(customer.getByRole("heading", { name: "Picking your items" })).toBeVisible({ timeout: 45_000 });
-  });
-
-  await test.step("the store picks and packs on its own; the ops console shows it moving", async () => {
+  const short = `#${orderId.slice(-6).toUpperCase()}`;
+  await test.step("staff picks and packs the order", async () => {
     await signInOps(ops);
-    await chooseStore(ops, "Indiranagar");
-    // Nobody clicks anything: the order passes through the store floor by itself.
-    await expect(customer.getByText("Your delivery partner")).toBeVisible({ timeout: 90_000 });
+    await ops.getByRole("button", { name: new RegExp(short) }).click();
+    await ops.getByRole("button", { name: "Start picking" }).click();
+    const pickAll = ops.getByRole("button", { name: "All", exact: true });
+    await expect(pickAll.first()).toBeVisible();
+    const lines = await pickAll.count();
+    for (let i = 0; i < lines; i++) {
+      await pickAll.nth(i).click();
+      await expect(ops.getByText("Picked", { exact: true })).toHaveCount(i + 1);
+    }
+    await ops.getByRole("button", { name: "Finish picking" }).click();
+    await ops.getByRole("button", { name: "Pack order" }).click();
+    await expect(ops.getByText(/will pick this up/)).toBeVisible({ timeout: 30_000 });
   });
 
   let code = "";
-  await test.step("a rider is assigned and the customer gets a delivery code", async () => {
+  await test.step("the assigned rider picks it up and the customer gets a delivery code", async () => {
+    await ops.goto(`${OPS}/rider`);
+    await chooseStore(ops, "Indiranagar");
+    await ops.getByRole("button", { name: new RegExp(short) }).click();
+    await ops.getByRole("button", { name: /Picked up, start trip/ }).click();
+
+    await expect(customer.getByText("Your delivery partner")).toBeVisible({ timeout: 30_000 });
+    await expect(customer.getByRole("heading", { name: "On the way" })).toBeVisible({ timeout: 30_000 });
     const box = customer.getByRole("region", { name: "Delivery code" });
-    await expect(box).toBeVisible({ timeout: 30_000 });
     code = (await box.locator("b").innerText()).trim();
     expect(code).toMatch(/^\d{4}$/);
   });
 
-  await test.step("the rider leaves and the order is delivered on arrival", async () => {
-    await expect(customer.getByRole("heading", { name: "On the way" })).toBeVisible({ timeout: 60_000 });
-    await expect(customer.getByRole("heading", { name: "Delivered" })).toBeVisible({ timeout: 120_000 });
+  await test.step("the rider hands over with the code; the customer rates the order", async () => {
+    await ops.getByLabel("Customer's delivery code").fill(code);
+    await ops.getByRole("button", { name: /Hand over the order/ }).click();
+    await expect(customer.getByRole("heading", { name: "Delivered" })).toBeVisible({ timeout: 30_000 });
+
+    await customer.getByRole("radiogroup", { name: "Rate your order" }).getByRole("radio", { name: "5 stars" }).click();
+    await customer.getByRole("button", { name: "Submit rating" }).click();
+    await expect(customer.getByText("You rated this order")).toBeVisible();
   });
 });
 

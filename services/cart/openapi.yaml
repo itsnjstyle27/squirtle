@@ -81,7 +81,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/Problem'
         '409':
-          description: insufficient-stock; the problem carries `available`
+          description: insufficient-stock (problem has `available`) or max-per-order (problem has `max_per_order`)
           content:
             application/problem+json:
               schema:
@@ -167,4 +167,6 @@ components:
               available:
                 type: integer
               line_total_paise:
+                type: integer
+              max_per_order:
                 type: integer

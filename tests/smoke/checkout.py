@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """API-level smoke test of the checkout saga, through the gateway.
 
-Scenarios: paid order reaches the store, declined payment, customer cancel,
-stockout at reservation and (with --full) the rest of the journey through
-fulfilment to DELIVERED. Standard library only.
+Scenarios: the cart quote (fees, coupons, per-item limits), paid order
+reaches the store, cash on delivery skips payment, declined payment,
+customer cancel, stockout at reservation and (with --full) the rest of the
+journey: picking, packing, the rider with the customer's delivery code (and
+cash), rating and a post-delivery refund. Standard library only.
 
     python tests/smoke/checkout.py [--gateway http://localhost:8080] [--full]
 """
@@ -20,7 +22,8 @@ import uuid
 
 GW = "http://localhost:8080"
 STORE = "blr-indiranagar"
-HOME = {"label": "Home", "line": "100 Feet Road, Indiranagar", "lat": 12.9784, "lng": 77.6408}
+HOME = {"label": "Home", "line": "100 Feet Road, Indiranagar", "lat": 12.9784, "lng": 77.6408,
+        "house": "Flat 7C, Lake View Apartments", "floor": "7", "landmark": "Opposite the park"}
 
 
 class ApiError(Exception):
@@ -84,13 +87,15 @@ class Customer:
         self.token = login(self.email)
         self.address = call("POST", "/v1/me/addresses", self.token, HOME, idem=True)["id"]
 
-    def place(self, items: list[tuple[str, int]]) -> dict:
+    def place(self, items: list[tuple[str, int]], **checkout) -> dict:
+        """Cart, then order. checkout adds coupon_code, tip_paise, payment_method, instructions..."""
         for pid, qty in items:
             call("PUT", f"/v1/cart/items/{pid}?store_id={STORE}", self.token, {"qty": qty})
         cart = call("GET", f"/v1/cart?store_id={STORE}", self.token)
         order = call("POST", "/v1/orders", self.token, {
             "store_id": STORE, "address_id": self.address,
             "items": [{"product_id": l["product_id"], "qty": l["qty"]} for l in cart["items"]],
+            **checkout,
         }, idem=True)
         call("DELETE", f"/v1/cart?store_id={STORE}", self.token)
         return order
@@ -107,38 +112,101 @@ def check(cond: bool, msg: str) -> None:
     print(f"  ✓ {msg}")
 
 
+def scenario_quote(first_timer: Customer) -> None:
+    print("cart quote: fees, coupons and limits")
+    items = [{"product_id": "db-paneer", "qty": 4}]
+    q = call("POST", "/v1/orders/quote", first_timer.token, {"items": items, "tip_paise": 3000})
+    b = q["bill"]
+    check(b["total_paise"] == b["item_total_paise"] + b["delivery_fee_paise"] + b["handling_fee_paise"]
+          + b["small_cart_fee_paise"] + b["late_night_fee_paise"] + b["tip_paise"], "the bill adds up")
+    offers = {o["code"]: o for o in q["offers"]}
+    check(offers["WELCOME100"]["applicable"] and offers["WELCOME100"]["saving_paise"] == 10000, "WELCOME100 offered on a first order of 299 or more")
+    check(not offers["FLAT50"]["applicable"] and "more" in offers["FLAT50"]["reason"], "FLAT50 explains how much more to add")
+    q = call("POST", "/v1/orders/quote", first_timer.token, {"items": items, "coupon_code": "WELCOME100"})
+    check(q["bill"]["coupon_discount_paise"] == 10000 and q["coupon_error"] is None, "applying WELCOME100 takes 100 off")
+    try:
+        call("POST", "/v1/orders/quote", first_timer.token, {"items": [{"product_id": "db-toned-milk", "qty": 9}]})
+        check(False, "a quantity above the product limit must be refused")
+    except ApiError as e:
+        check(e.status == 409 and e.body.get("max_per_order") == 6, "max 6 milk packets per order (409 max-per-order)")
+
+
 def scenario_paid(c: Customer, full: bool, staff: str) -> None:
     print("paid order reaches the store")
     before = available("db-toned-milk")
-    o = c.place([("db-toned-milk", 1), ("bb-butter-cookies", 2)])
+    o = c.place([("db-toned-milk", 1), ("bb-butter-cookies", 2)], tip_paise=2000, instructions=["no_bell"])
     check(o["status"] == "CREATED", "POST /v1/orders returns CREATED (the saga runs asynchronously)")
+    check(o["tip_paise"] == 2000 and o["instructions"] == ["no_bell"] and o["address"]["house"].startswith("Flat 7C"),
+          "tip, instructions and door details are on the order")
     o = c.pay(o, "success")
     check(available("db-toned-milk") == before - 1, "stock is held while payment is pending")
     o = wait_status(c.token, o["id"], {"PICKING"})
     check(o["status"] == "PICKING", "after payment the order is handed to the store (PICKING)")
     intent = call("GET", f"/v1/payments/{o['payment_intent_id']}", c.token)
-    check(intent["status"] == "SUCCEEDED", "payment intent SUCCEEDED (duplicate webhook ignored)")
+    check(intent["status"] == "SUCCEEDED" and intent["amount_paise"] == o["total_paise"], "payment intent SUCCEEDED for the full bill (duplicate webhook ignored)")
     if full:
         drive_fulfilment(c, o, staff)
+        after_delivery(c, o)
 
 
-def drive_fulfilment(c: Customer, o: dict, staff: str) -> None:
-    """Hands off: the store simulator picks, packs and sends the rider on its own
-    (SIM_AUTO_STORE), and the ride completes on arrival (SIM_AUTO_DELIVER)."""
+def scenario_cod(c: Customer, full: bool, staff: str) -> None:
+    print("cash on delivery skips online payment")
+    o = c.place([("db-toned-milk", 1), ("bb-butter-cookies", 2)], payment_method="cod", coupon_code="FREEDEL")
+    o = wait_status(c.token, o["id"], {"PICKING"})
+    check(o["payment_intent_id"] is None, "no payment intent: the order went straight to the store")
+    check(o["amount_to_collect_paise"] == o["total_paise"], "the rider will collect the full total in cash")
+    if full:
+        drive_fulfilment(c, o, staff, cash=True)
+
+
+def drive_fulfilment(c: Customer, o: dict, staff: str, cash: bool = False) -> None:
+    """The manual store and rider journey, exactly as the ops console does it."""
     oid = o["id"]
-    o = wait_status(c.token, oid, {"RIDER_ASSIGNED"}, timeout=90)
-    check(o["rider"] is not None, f"rider {o['rider']['name']} assigned with nobody touching the ops console")
+    deadline = time.time() + 20
+    while time.time() < deadline:
+        picks = call("GET", f"/v1/ops/picks?store_id={STORE}", staff)["picks"]
+        if any(p["order_id"] == oid for p in picks):
+            break
+        time.sleep(0.5)
+    call("POST", f"/v1/ops/picks/{oid}/start", staff, {})
+    for item in o["items"]:
+        call("POST", f"/v1/ops/picks/{oid}/items/{item['product_id']}", staff, {"picked_qty": item["qty"]})
+    call("POST", f"/v1/ops/picks/{oid}/complete", staff, {})
+    call("POST", f"/v1/ops/picks/{oid}/pack", staff, {})
+    o = wait_status(c.token, oid, {"RIDER_ASSIGNED"})
+    check(o["rider"] is not None, f"rider {o['rider']['name']} assigned after packing")
     code = o["delivery_code"]
-    check(bool(code) and len(code) == 4 and code.isdigit(), "customer gets a 4-digit delivery code")
-    o = wait_status(c.token, oid, {"OUT_FOR_DELIVERY"}, timeout=60)
-    check(True, "rider left the store on its own")
+    check(bool(code) and len(code) == 4 and code.isdigit(), "the customer gets a 4-digit delivery code")
+    call("POST", f"/v1/ops/deliveries/{oid}/start", staff, {})
+    wait_status(c.token, oid, {"OUT_FOR_DELIVERY"})
+    check(True, "out for delivery")
     try:
-        call("POST", f"/v1/ops/deliveries/{oid}/deliver", staff, {"code": "x" + code[1:]})
+        call("POST", f"/v1/ops/deliveries/{oid}/deliver", staff, {"code": "x" + code[1:], "cash_collected": cash})
         check(False, "a wrong code must be refused")
     except ApiError as e:
         check(e.status == 422, "handing over with a wrong code is refused (422)")
-    o = wait_status(c.token, oid, {"DELIVERED"}, timeout=120)
-    check(o["status"] == "DELIVERED", "delivered on arrival")
+    if cash:
+        try:
+            call("POST", f"/v1/ops/deliveries/{oid}/deliver", staff, {"code": code})
+            check(False, "a cash order needs the cash confirmed")
+        except ApiError as e:
+            check(e.status == 422 and e.body.get("type", "").endswith("collect-cash"), "cash order: hand-over needs the cash confirmed")
+    call("POST", f"/v1/ops/deliveries/{oid}/deliver", staff, {"code": code, "cash_collected": cash})
+    o = wait_status(c.token, oid, {"DELIVERED"})
+    check(o["status"] == "DELIVERED", "delivered with the customer's code")
+
+
+def after_delivery(c: Customer, o: dict) -> None:
+    oid = o["id"]
+    o = call("POST", f"/v1/orders/{oid}/rating", c.token, {"stars": 5, "rider_stars": 4, "comment": "quick"})
+    check(o["rating"]["stars"] == 5, "the customer rated the order")
+    o = call("POST", f"/v1/orders/{oid}/issues", c.token,
+             {"kind": "damaged", "note": "leaked", "items": [{"product_id": "db-toned-milk", "qty": 1}]})
+    check(o["issues"][0]["refund_paise"] == 2700, "a damaged item is reported and refunded")
+    deadline = time.time() + 20
+    while time.time() < deadline and call("GET", f"/v1/orders/{oid}", c.token)["refunded_paise"] < 2700:
+        time.sleep(0.5)
+    check(call("GET", f"/v1/orders/{oid}", c.token)["refunded_paise"] >= 2700, "the refund reached payment")
 
 
 def scenario_declined(c: Customer) -> None:
@@ -205,7 +273,9 @@ def main() -> int:
     try:
         # Two customers for the whole run: OTP logins are rate limited per IP.
         alice, bob = Customer(), Customer()
+        scenario_quote(bob)
         scenario_paid(alice, args.full, staff)
+        scenario_cod(alice, args.full, staff)
         scenario_declined(alice)
         scenario_cancel(alice)
         scenario_stockout(alice, bob, staff)

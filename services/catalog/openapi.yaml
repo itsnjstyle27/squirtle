@@ -13,7 +13,7 @@ paths:
   /v1/categories:
     get:
       operationId: listCategories
-      summary: All categories with product counts
+      summary: All categories with their subcategories, and the home-page sections
       security: []
       responses:
         '200':
@@ -27,6 +27,16 @@ paths:
                     type: array
                     items:
                       $ref: '#/components/schemas/Category'
+                  sections:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        name: &id001
+                          type: string
+                        category_ids:
+                          type: array
+                          items: *id001
   /v1/products:
     get:
       operationId: listProducts
@@ -51,6 +61,22 @@ paths:
         in: query
         schema:
           type: integer
+      - name: subcategory
+        in: query
+        schema: *id001
+      - name: bestseller
+        in: query
+        schema: &id002
+          type: boolean
+      - name: sort
+        in: query
+        schema:
+          enum:
+          - relevance
+          - price_asc
+          - price_desc
+          - discount
+          - name
       responses:
         '200':
           description: OK
@@ -66,7 +92,7 @@ paths:
   /v1/products/{id}:
     get:
       operationId: getProduct
-      summary: One product
+      summary: One product with its description and highlights
       security: []
       parameters:
       - name: id
@@ -83,6 +109,62 @@ paths:
                 $ref: '#/components/schemas/Product'
         '404':
           $ref: '#/components/responses/Problem'
+  /v1/products/{id}/similar:
+    get:
+      operationId: getSimilarProducts
+      summary: Products from the same subcategory, then category, most popular first
+      security: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema: *id001
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  products:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Product'
+  /v1/search/suggest:
+    get:
+      operationId: suggest
+      summary: 'Search-as-you-type: categories, subcategories and products; trending searches'
+      security: []
+      parameters:
+      - name: q
+        in: query
+        schema: *id001
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  suggestions:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        kind:
+                          enum:
+                          - product
+                          - category
+                          - subcategory
+                        id: *id001
+                        name: *id001
+                        emoji: *id001
+                        category_id: *id001
+                  trending:
+                    type: array
+                    items: *id001
 components:
   securitySchemes:
     bearer:
@@ -142,6 +224,11 @@ components:
           type: string
         product_count:
           type: integer
+        section: *id001
+        subcategories:
+          type: array
+          items:
+            $ref: '#/components/schemas/Subcategory'
     Product:
       type: object
       properties:
@@ -163,3 +250,28 @@ components:
           type: string
         active:
           type: boolean
+        subcategory_id: *id001
+        max_per_order:
+          type: integer
+          description: Most units one order may contain
+        bestseller: *id002
+        description:
+          type: string
+          description: Only on GET /v1/products/{id}
+        highlights:
+          type: array
+          description: Only on GET /v1/products/{id}
+          items:
+            type: object
+            properties:
+              label: *id001
+              value: *id001
+    Subcategory:
+      type: object
+      properties:
+        id: *id001
+        category_id: *id001
+        name: *id001
+        emoji: *id001
+        product_count:
+          type: integer

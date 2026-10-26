@@ -9,13 +9,20 @@ categories. Payments, riders and GPS are simulated. Everything runs locally
 with Docker Compose: nine Go services, two Next.js apps, Postgres, Redis,
 Redpanda and a full OpenTelemetry stack.
 
-The focus is correctness under failure rather than feature count: no oversold
-stock under a 2,000-buyer race, no double charges when payment dies
-mid-checkout, no rider on two orders, and every invariant checked by a
-reconciliation script.
+Functionally it follows Blinkit, India's 10-minute grocery app, step by step
+(with its own name, logo and colours): sections and subcategories, search
+suggestions, a server-priced cart with delivery, handling, small cart and late
+night fees, coupons, rider tips, delivery instructions, online payment or cash
+on delivery, a delivery PIN, live tracking, ratings, refunds for missing or
+damaged items, and the store and rider apps behind it.
+
+Under the hood the focus is correctness under failure: no oversold stock
+under a 2,000-buyer race, no double charges when payment dies mid-checkout, no
+rider on two orders, and every invariant checked by a reconciliation script.
 
 ## Contents
 
+- [What you can do](#what-you-can-do)
 - [Architecture](#architecture)
 - [Run it](#run-it)
 - [A walk through one order](#a-walk-through-one-order)
@@ -23,6 +30,23 @@ reconciliation script.
 - [Tests and results](#tests-and-results)
 - [Repository layout](#repository-layout)
 - [Where this differs from the spec](#where-this-differs-from-the-spec)
+
+## What you can do
+
+| Customer app (:3000) | Store console (:3001) | Rider app (:3001/rider) |
+|---|---|---|
+| Pick a location; see "Delivery in N minutes" from the nearest dark store | Board of incoming orders across all stores, with SLA clocks from placement | Sign in as one of the store's delivery partners |
+| Browse sections, categories and subcategories; sort; product pages with highlights and similar items | Pick sheet: mark each item found or missing, finish picking, pack | See the order to pick up: door details, instructions, note, items |
+| Search with suggestions, recent and trending searches, local names ("pyaz", "doodh") | Cash to collect, tip and instructions on every order | Start the trip and follow it live on the map |
+| Cart and checkout priced by the server: fees, free delivery progress, coupons with savings, tip, instructions | Inventory: stock per product, adjustments with reasons | On arrival, take the customer's 4-digit code (and the cash for a cash order) and hand over |
+| Pay online (UPI, card, net banking on a sandbox) or cash on delivery | Riders map with live deliveries | |
+| Track live: countdown from placement, stages, rider on the map, delivery PIN | System view: health, saga states, holds, money, dead letters, traces | |
+| Rate the order and rider; report missing or damaged items for a refund; order again | | |
+| Account: profile, addresses with flat, floor, landmark and receiver; help and FAQs | | |
+
+Every store and rider step is manual by default, so you play each role. Set
+`SIM_AUTO_STORE=true` and `SIM_AUTO_DELIVER=true` to let simulators run the
+store and the ride instead.
 
 ## Architecture
 
@@ -117,39 +141,46 @@ gateway on :8080.
 
 1. **Browse.** The customer picks a location. inventory answers which dark
    store covers it (nearest within 3 km) and shows live stock. Adding to the
-   cart does a soft stock check; the cart only records intent.
-2. **Place the order.** `POST /v1/orders` with an `Idempotency-Key`. order
-   validates the address (identity), prices the lines (catalog) and checks
-   serviceability (inventory) synchronously, stores the order as `CREATED`,
-   and returns at once.
-3. **Reserve.** The saga asks inventory to reserve every line atomically,
+   cart does a soft stock check and enforces each product's per-order limit;
+   the cart only records intent.
+2. **Check out.** The cart page asks order for a quote: the server prices the
+   cart from catalog and applies every fee, the coupon and the tip. The
+   customer adds door details, instructions, a tip, and picks online payment
+   or cash on delivery.
+3. **Place the order.** `POST /v1/orders` with an `Idempotency-Key`. order
+   validates the address (identity), prices the lines again (catalog) and
+   checks serviceability (inventory) synchronously, stores the order as
+   `CREATED` with its full bill, and returns at once.
+4. **Reserve.** The saga asks inventory to reserve every line atomically,
    one conditional `UPDATE ... WHERE on_hand - reserved >= qty` per line, all
    in one transaction. The hold lasts 5 minutes. If any line is short, the
    order is cancelled as `out_of_stock` before any money moves.
-4. **Pay.** The saga opens a payment intent (behind a circuit breaker). The
-   customer pays on the sandbox page. The mock provider answers about 1.5 s
-   later with an HMAC-signed webhook, which it **delivers twice** on purpose.
-   payment applies it once and publishes `PaymentSucceeded`.
-5. **Hand to the store.** On `PAID` the saga confirms the hold (it no longer
-   expires), moves the order to `PICKING` and publishes `OrderConfirmed`.
-   fulfilment opens a pick task on the ops console's store floor.
-6. **Pick and pack.** A store simulator does this on its own (`SIM_AUTO_STORE`,
-   `SIM_STEP` between stages), or staff can act first on the ops console. Each line is picked. Missing items trigger a partial
-   refund automatically. Packing converts the hold: the held units leave
-   stock, and a product the picker could not find drops to zero available
-   until staff recount it.
-7. **Rider.** fulfilment assigns the nearest free rider with a compare-and-set
-   lease. A unique index makes a double assignment impossible even if two
-   assigners race. The simulator moves the rider; the customer watches a live
-   map over SSE.
-8. **Delivery code.** When a rider is assigned, the customer sees a 4-digit code
-   to read out at the door. The rider simulator hands over on arrival; a manual
-   hand-over on the ops console needs the code.
-9. **Delivered.** Each step changes the order's state in Postgres, writes an
-   outbox row in the same transaction, and shows up in one Jaeger trace.
+5. **Pay.** For online payment the saga opens a payment intent (behind a
+   circuit breaker) and the customer pays on the sandbox page. The mock
+   provider answers about 1.5 s later with an HMAC-signed webhook, which it
+   **delivers twice** on purpose; payment applies it once. Cash on delivery
+   skips this step entirely.
+6. **Hand to the store.** The saga confirms the hold (it no longer expires),
+   moves the order to `PICKING` and publishes `OrderConfirmed`, carrying the
+   placement time, payment method, cash due, instructions and door details.
+   The order appears on the store floor with its SLA clock running.
+7. **Pick and pack.** A picker marks each line found or missing. Missing
+   items are refunded automatically (or simply not collected, for cash).
+   Packing converts the hold: the held units leave stock, and a product the
+   picker could not find drops to zero available until staff recount it.
+8. **Rider.** fulfilment assigns the nearest free rider with a compare-and-set
+   lease (a unique index makes a double assignment impossible) and gives the
+   customer a 4-digit delivery code. In the rider app the partner picks the bag
+   up and rides; the customer watches the map over SSE.
+9. **Hand over.** At the door the rider enters the customer's code, and
+   confirms the cash for a cash order. The order is `DELIVERED`.
+10. **After delivery.** The customer can rate the order and rider, report a
+    missing or damaged item for a refund within 48 hours, or order again.
 
-A user can cancel until the bag is packed: the saga releases stock and
-refunds whatever was charged.
+Each step changes the order's state in Postgres, writes an outbox row in the
+same transaction, and shows up in one Jaeger trace. A customer can cancel
+until the bag is packed: the saga releases stock and refunds whatever was
+charged.
 
 ## Patterns and why they are here
 
@@ -168,6 +199,10 @@ refunds whatever was charged.
 | A slow or dead dependency drags everyone down | **Deadline on every gRPC call, retries only for idempotent methods, circuit breaker** on order→payment, **graceful shutdown** (stop accepting, drain, stop relay, stop consumers, close) | `pkg/grpcx`, `pkg/app`, order | chaos test: the breaker opens and the saga recovers when payment returns |
 | "What happened to order X?" across 9 services | **One trace per request**: OTel through HTTP, gRPC, SQL, the outbox row and every consumer; a correlation ID in baggage, logs, events and errors | `pkg/telemetry`, `pkg/outbox` | the ops console links each order to its Jaeger trace |
 | Errors every client can handle | **RFC 7807 problem details** with `trace_id` and `correlation_id` | `pkg/problem` | contract in every OpenAPI spec |
+| A tampered browser changes what is charged | **Server-side pricing**: the cart quote and order creation share one pure `Quote` function over catalog prices; the browser never sends a price | `services/order/internal/domain/pricing.go` | fee and coupon unit tests; smoke checks the bill adds up |
+| A bill that does not add up | **Invariant in the database**: a CHECK constraint that total = items − item discount + every fee + tip | order migration 0004 | `TestBillAddsUp` mirrors the constraint |
+| Cash orders cannot be refunded online | **Waive instead of refund**: for cash on delivery the saga lowers the cash to collect; fulfilment computes the same amount from what was picked | order saga, fulfilment | saga and fulfilment integration tests |
+| A refund reported twice | **One issue per item per order** (unique key) and refund ids `issue-<product>` | order | `TestIssueReportRefundsEachItemOnce` |
 
 ## Tests and results
 
@@ -176,13 +211,13 @@ against the full compose stack.
 
 | Command | What it does | Result |
 |---|---|---|
-| `make test` | Go unit tests in all 10 modules (state machine, pricing, routing, JWT, rate limiting, event contracts vs JSON Schemas) | pass |
-| `make test-int` | Testcontainers integration tests against real Postgres 18 and Redpanda | pass (pkg, inventory, order saga, payment, fulfilment) |
-| `make smoke` | API scenarios through the gateway: happy path to DELIVERED, stockout, decline, cancel and refund, picker stockout | pass |
+| `make test` | Go unit tests in all 10 modules (state machine, pricing and coupons, routing, JWT, rate limiting, address validation, event contracts vs JSON Schemas) | pass |
+| `make test-int` | Testcontainers integration tests against real Postgres 18 and Redpanda | pass (pkg, inventory, order saga with 15 scenarios including cash on delivery and issue refunds, payment, fulfilment including cash hand-over) |
+| `make smoke` | API scenarios through the gateway: quote, coupons and limits; paid order to DELIVERED with the delivery code, rating and an issue refund; cash on delivery to DELIVERED; decline; cancel; stockout | pass (35 checks) |
 | `make load` | **k6 race**: 2,000 users buy at the same instant from 20 SKUs with 5 units each | **100 reserved, 1,900 rejected `out_of_stock`, 0 oversold**, 0 negative rows, 0 hold mismatches; 0 of 14,759 HTTP requests failed; p95 2.5 s |
 | `make chaos` | **Kill payment mid-checkout** (fast timers), then a **poison message** | pass; see below |
 | `make reconcile` | Holds balance, reserved = units in active holds, no rider doubled, no double charge, no over-refund | all invariants hold (after the runs above: 426 holds = 5 converted + 414 released + 7 active, 0 stuck) |
-| `make e2e` | **Playwright**: browse → sign in → cart → checkout → pay → pick → pack → rider → delivered, across both apps | pass (about 17 s; 3 consecutive green runs) |
+| `make e2e` | **Playwright**: browse → sign in → cart → checkout (address, instruction, tip) → pay → pick → pack → rider app with the delivery code → delivered → rating, every step manual, across both apps | pass (about 12 s) |
 | `make lint` | golangci-lint (10 modules), eslint + tsc (2 apps), Redocly (8 OpenAPI specs) | clean |
 
 **Chaos: payment killed mid-checkout.** Customer A pays and payment is killed
@@ -212,7 +247,7 @@ pkg/                cross-cutting building blocks (outbox, inbox, idempotency, k
                     httpx, telemetry, problem, app); no domain code. See pkg/README.md
 contracts/          protobuf (gRPC) and JSON Schemas (events): the only thing services share
 web/customer        customer app (Next.js, Tailwind, shadcn/ui, TanStack Query, Leaflet)
-web/ops             ops console: store floor, riders map, system health
+web/ops             ops console: store floor, riders map, rider app, system health
 deploy/             compose, Dockerfiles, Postgres init, Redpanda topics, OTel, Prometheus, Grafana
 tests/              smoke, k6, chaos, reconcile, e2e (Playwright)
 scripts/            linters, seed and dashboard generators
@@ -238,5 +273,9 @@ Each difference is deliberate, and most have an ADR:
   available stock is set to zero and the write-off is recorded.
 - **SSE is read with `fetch`**, not `EventSource`, which cannot send an
   `Authorization` header ([ADR-0005](docs/adr/0005-rider-leases-sse-and-dns.md)).
+- **Beyond the spec, Blinkit parity**: subcategories, search suggestions,
+  server-side fees and coupons, tips, instructions, cash on delivery,
+  delivery PIN, ratings, issue refunds, a rider app
+  ([ADR-0006](docs/adr/0006-checkout-pricing-cod-and-refunds.md)).
 - **Some infrastructure was skipped on purpose**: no Kubernetes, service mesh
   or schema registry ([ADR-0002](docs/adr/0002-deliberately-skipped-infrastructure.md)).
