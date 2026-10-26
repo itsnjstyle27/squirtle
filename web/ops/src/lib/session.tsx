@@ -8,7 +8,10 @@ import type { Store, User } from "./types";
 type Session = { token: string; user: User; expiresAt: number } | null;
 
 export const sessionStore = createPersistedStore<Session>("squirtle.ops.session", null);
-const storeChoice = createPersistedStore<string | null>("squirtle.ops.store", null);
+/** The default view: orders from every store, so none is missed. */
+export const ALL_STORES = "all";
+
+const storeChoice = createPersistedStore<string | null>("squirtle.ops.store.v2", null);
 
 configureAuth(
   () => {
@@ -23,7 +26,7 @@ type Ctx = {
   requestCode: (email: string) => Promise<string | undefined>;
   verify: (email: string, code: string) => Promise<User>;
   logout: () => void;
-  storeId: string | null;
+  storeId: string;
   setStoreId: (id: string) => void;
 };
 
@@ -33,7 +36,7 @@ export class NotStaffError extends Error {}
 
 export function SessionProvider({ children }: { children: ReactNode }) {
   const session = usePersisted(sessionStore);
-  const storeId = usePersisted(storeChoice);
+  const storeId = usePersisted(storeChoice) ?? ALL_STORES;
 
   const requestCode = useCallback(async (email: string) => {
     const r = await api<{ dev_code?: string }>("/v1/auth/otp", { method: "POST", json: { email } });

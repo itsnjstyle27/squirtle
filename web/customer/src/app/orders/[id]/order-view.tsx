@@ -74,13 +74,7 @@ export function OrderView({ id }: { id: string }) {
           <p className="text-xs font-semibold tracking-wide uppercase opacity-80">Order #{shortId(o.id)}</p>
           <h1 className="mt-1 text-2xl font-extrabold">{h.title}</h1>
           <p className="mt-0.5 text-sm opacity-90">{reasonText(o.cancel_reason) ?? h.sub}</p>
-          {!TERMINAL.includes(o.status) && o.status !== "PAYMENT_PENDING" && (
-            <p className="mt-3 inline-flex items-center gap-1.5 rounded-full bg-white/20 px-3 py-1 text-sm font-semibold backdrop-blur">
-              {rider?.eta_seconds !== undefined
-                ? `Arriving in ${Math.max(1, Math.round(rider.eta_seconds / 60))} min`
-                : `Arriving in about ${o.eta_minutes} minutes`}
-            </p>
-          )}
+          {!TERMINAL.includes(o.status) && <DeliveryTimer placedAt={o.created_at} etaMinutes={o.eta_minutes} />}
           {o.status === "PAYMENT_PENDING" && o.payment_intent_id && <PayNow order={o} />}
           {(o.status === "CREATED" || o.status === "STOCK_RESERVED") && (
             <Loader2 className="absolute top-5 right-5 size-6 animate-spin opacity-80" aria-hidden="true" />
@@ -211,6 +205,24 @@ function PayNow({ order }: { order: Order }) {
         </span>
       )}
     </div>
+  );
+}
+
+/** Counts down from the moment the order was placed to the promised delivery time. */
+function DeliveryTimer({ placedAt, etaMinutes }: { placedAt: string; etaMinutes: number }) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, []);
+  const left = Math.round((new Date(placedAt).getTime() + etaMinutes * 60_000 - now) / 1000);
+  const mm = String(Math.floor(Math.abs(left) / 60)).padStart(2, "0");
+  const ss = String(Math.abs(left) % 60).padStart(2, "0");
+  return (
+    <p className="mt-3 inline-flex items-center gap-2 rounded-full bg-white/20 px-3 py-1 text-sm font-semibold backdrop-blur" role="timer" aria-label="Time left for delivery">
+      <span className="font-mono text-base tabular-nums">{left >= 0 ? `${mm}:${ss}` : `+${mm}:${ss}`}</span>
+      <span>{left >= 0 ? "until your delivery" : "over the estimate, almost there"}</span>
+    </p>
   );
 }
 

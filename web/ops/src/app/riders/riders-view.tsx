@@ -13,7 +13,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { api } from "@/lib/api";
 import { shortId } from "@/lib/format";
 import { useLive } from "@/lib/live";
-import { useSession, useStoresQueryFn } from "@/lib/session";
+import { ALL_STORES, useSession, useStoresQueryFn } from "@/lib/session";
 import type { Delivery, Rider } from "@/lib/types";
 
 const statusStyle: Record<Rider["status"], string> = {
@@ -34,13 +34,13 @@ export function RidersView() {
   const riders = useQuery({
     queryKey: ["riders", storeId],
     queryFn: () => api<{ riders: Rider[] }>(`/v1/ops/riders?store_id=${storeId}`).then((r) => r.riders),
-    enabled: !!storeId,
+    enabled: storeId !== ALL_STORES,
     refetchInterval: 5000,
   });
   const deliveries = useQuery({
     queryKey: ["deliveries", storeId],
     queryFn: () => api<{ deliveries: Delivery[] }>(`/v1/ops/deliveries?store_id=${storeId}`).then((r) => r.deliveries),
-    enabled: !!storeId,
+    enabled: storeId !== ALL_STORES,
     refetchInterval: 5000,
   });
   useLive((e) => {
@@ -60,7 +60,8 @@ export function RidersView() {
     },
   });
 
-  if (!storeId || riders.isLoading || !store) return <Skeleton className="h-96 rounded-3xl" />;
+  if (storeId === ALL_STORES) return <p className="rounded-xl border border-dashed p-6 text-center text-sm text-muted-foreground">Choose a store in the top bar to see its riders and deliveries.</p>;
+  if (riders.isLoading || !store) return <Skeleton className="h-96 rounded-3xl" />;
 
   const markers: MapMarker[] = [
     { id: "store", lat: store.lat, lng: store.lng, kind: "emoji", emoji: "🏬", label: `${store.name} store` },

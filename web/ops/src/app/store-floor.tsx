@@ -16,13 +16,12 @@ import { useDebounced } from "@/hooks/use-debounced";
 import { api } from "@/lib/api";
 import { shortId } from "@/lib/format";
 import { useLive } from "@/lib/live";
-import { useSession } from "@/lib/session";
+import { ALL_STORES, useSession } from "@/lib/session";
 import type { PickTask, Product, StockLevel } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 export function StoreFloor() {
   const { storeId } = useSession();
-  if (!storeId) return <Skeleton className="h-96 rounded-3xl" />;
   return (
     <Tabs defaultValue="orders" className="gap-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -36,7 +35,7 @@ export function StoreFloor() {
         <OrderQueue storeId={storeId} />
       </TabsContent>
       <TabsContent value="inventory">
-        <Inventory storeId={storeId} />
+        {storeId === ALL_STORES ? <ChooseStore what="stock levels" /> : <Inventory storeId={storeId} />}
       </TabsContent>
     </Tabs>
   );
@@ -64,7 +63,7 @@ function OrderQueue({ storeId }: { storeId: string }) {
   }, []);
   const picks = useQuery({
     queryKey: ["picks", storeId],
-    queryFn: () => api<{ picks: PickTask[] }>(`/v1/ops/picks?store_id=${storeId}`).then((r) => r.picks),
+    queryFn: () => api<{ picks: PickTask[] }>(`/v1/ops/picks?store_id=${storeId === ALL_STORES ? "" : storeId}`).then((r) => r.picks),
     refetchInterval: 5000,
   });
   useLive((e) => {
@@ -101,6 +100,7 @@ function OrderQueue({ storeId }: { storeId: string }) {
                     </span>
                   </span>
                   <span className="text-sm">{t.customer_name || "Customer"} · {t.items.reduce((n, i) => n + i.qty, 0)} items</span>
+                  {storeId === ALL_STORES && <span className="text-xs text-muted-foreground">🏬 {t.store_name}</span>}
                   <span className="text-2xl tracking-widest" aria-hidden="true">
                     {t.items.slice(0, 6).map((i) => i.emoji).join("")}
                   </span>
@@ -349,4 +349,8 @@ function AdjustDialog({ storeId, target, onClose }: { storeId: string; target: {
       </DialogContent>
     </Dialog>
   );
+}
+
+function ChooseStore({ what }: { what: string }) {
+  return <p className="rounded-xl border border-dashed p-6 text-center text-sm text-muted-foreground">Choose a store in the top bar to see its {what}.</p>;
 }

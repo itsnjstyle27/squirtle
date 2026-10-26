@@ -16,7 +16,7 @@ import { Toaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { LiveProvider, useLiveConnected } from "@/lib/live";
 import { useIsClient } from "@/lib/persisted";
-import { SessionProvider, useSession, useStoresQueryFn } from "@/lib/session";
+import { ALL_STORES, SessionProvider, useSession, useStoresQueryFn } from "@/lib/session";
 import { cn } from "@/lib/utils";
 
 export function Shell({ children }: { children: ReactNode }) {
@@ -47,7 +47,7 @@ function Gate({ children }: { children: ReactNode }) {
   if (!isClient) return <Skeleton className="m-6 h-[80vh] rounded-3xl" />;
   if (!user) return <LoginScreen />;
   return (
-    <LiveProvider storeId={storeId} enabled={!!user}>
+    <LiveProvider storeId={storeId === ALL_STORES ? null : storeId} enabled={!!user}>
       <div className="flex min-h-screen">
         <Sidebar />
         <div className="flex min-w-0 flex-1 flex-col">
@@ -106,8 +106,6 @@ function TopBar() {
   const { resolvedTheme, setTheme } = useTheme();
   const path = usePathname();
   const stores = useQuery({ queryKey: ["stores"], queryFn: useStoresQueryFn(), staleTime: Infinity });
-  const current = storeId ?? stores.data?.[0]?.id ?? null;
-  if (!storeId && current) setTimeout(() => setStoreId(current), 0);
 
   return (
     <header className="sticky top-0 z-30 flex flex-wrap items-center gap-3 border-b bg-background/85 px-4 py-2.5 backdrop-blur md:px-6">
@@ -118,11 +116,12 @@ function TopBar() {
           </Link>
         ))}
       </nav>
-      <Select value={current ?? undefined} onValueChange={setStoreId}>
+      <Select value={storeId} onValueChange={setStoreId}>
         <SelectTrigger className="w-56" aria-label="Store">
           <SelectValue placeholder="Choose a store" />
         </SelectTrigger>
         <SelectContent>
+          <SelectItem value={ALL_STORES}>🏬 All stores</SelectItem>
           {(stores.data ?? []).map((s) => (
             <SelectItem key={s.id} value={s.id}>
               🏬 {s.name}
