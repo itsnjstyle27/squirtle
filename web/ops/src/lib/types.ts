@@ -2,7 +2,7 @@ export type Store = { id: string; name: string; address: string; lat: number; ln
 
 export type Product = { id: string; name: string; unit: string; emoji: string; category_id: string; price_paise: number };
 
-export type PickItem = { product_id: string; name: string; unit: string; emoji: string; qty: number; picked_qty: number | null };
+export type PickItem = { product_id: string; name: string; unit: string; emoji: string; qty: number; picked_qty: number | null; unit_price_paise: number };
 
 export type Delivery = {
   order_id: string;
@@ -32,6 +32,18 @@ export type PickTask = {
   created_at: string;
   items: PickItem[];
   delivery: Delivery | null;
+  /** When the customer placed the order: the SLA clock starts here. */
+  placed_at: string;
+  payment_method: "online" | "cod";
+  total_paise: number;
+  tip_paise: number;
+  cash_to_collect_paise: number;
+  instructions: string[];
+  delivery_note: string;
+  address_house: string;
+  address_floor: string;
+  address_landmark: string;
+  receiver_phone: string;
 };
 
 export type Rider = {

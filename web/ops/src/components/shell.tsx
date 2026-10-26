@@ -1,7 +1,7 @@
 "use client";
 
 import { MutationCache, QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
-import { Activity, Bike, KeyRound, Loader2, LogOut, Moon, Store as StoreIcon, Sun } from "lucide-react";
+import { Activity, Bike, KeyRound, Loader2, LogOut, Moon, Smartphone, Store as StoreIcon, Sun } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { ThemeProvider, useTheme } from "next-themes";
@@ -62,6 +62,7 @@ function Gate({ children }: { children: ReactNode }) {
 const nav = [
   { href: "/", label: "Store floor", icon: StoreIcon },
   { href: "/riders", label: "Riders", icon: Bike },
+  { href: "/rider", label: "Rider app", icon: Smartphone },
   { href: "/system", label: "System", icon: Activity },
 ];
 

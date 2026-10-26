@@ -11,10 +11,10 @@ import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { api } from "@/lib/api";
-import { shortId } from "@/lib/format";
+import { rupees, shortId } from "@/lib/format";
 import { useLive } from "@/lib/live";
 import { ALL_STORES, useSession, useStoresQueryFn } from "@/lib/session";
-import type { Delivery, Rider } from "@/lib/types";
+import type { Delivery, PickTask, Rider } from "@/lib/types";
 
 const statusStyle: Record<Rider["status"], string> = {
   AVAILABLE: "bg-success-soft text-success",
@@ -152,8 +152,11 @@ export function RidersView() {
 /** The rider's last step: the customer reads out their delivery code. */
 function HandOver({ orderId, arrived, etaSeconds, onDone }: { orderId: string; arrived: boolean; etaSeconds?: number; onDone: () => void }) {
   const [code, setCode] = useState("");
+  const [cash, setCash] = useState(false);
+  const task = useQuery({ queryKey: ["pick", orderId], queryFn: () => api<PickTask>(`/v1/ops/picks/${orderId}`), staleTime: 30_000 });
+  const due = task.data?.cash_to_collect_paise ?? 0;
   const deliver = useMutation({
-    mutationFn: () => api(`/v1/ops/deliveries/${orderId}/deliver`, { method: "POST", json: { code } }),
+    mutationFn: () => api(`/v1/ops/deliveries/${orderId}/deliver`, { method: "POST", json: { code, cash_collected: cash } }),
     onSuccess: () => {
       toast.success("Delivered");
       onDone();
@@ -162,12 +165,18 @@ function HandOver({ orderId, arrived, etaSeconds, onDone }: { orderId: string; a
   });
   return (
     <form
-      className="flex gap-2"
+      className="flex flex-wrap gap-2"
       onSubmit={(e) => {
         e.preventDefault();
         deliver.mutate();
       }}
     >
+      {due > 0 && (
+        <label className="flex w-full items-center gap-2 rounded-lg bg-fizz-soft px-2 py-1.5 text-sm font-semibold">
+          <input type="checkbox" checked={cash} onChange={(e) => setCash(e.target.checked)} className="size-4" />
+          Collected {rupees(due)} in cash
+        </label>
+      )}
       <Input
         value={code}
         onChange={(e) => setCode(e.target.value.replace(/\D/g, "").slice(0, 4))}
@@ -176,7 +185,7 @@ function HandOver({ orderId, arrived, etaSeconds, onDone }: { orderId: string; a
         aria-label="Delivery code from the customer"
         className="font-mono"
       />
-      <Button type="submit" variant={arrived ? "default" : "outline"} disabled={deliver.isPending || code.length !== 4}>
+      <Button type="submit" variant={arrived ? "default" : "outline"} disabled={deliver.isPending || code.length !== 4 || (due > 0 && !cash)}>
         <CheckCircle2 /> {arrived ? "Hand over" : `Hand over${etaSeconds !== undefined ? ` (${etaSeconds}s away)` : ""}`}
       </Button>
     </form>

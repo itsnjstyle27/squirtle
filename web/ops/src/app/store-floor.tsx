@@ -14,7 +14,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useDebounced } from "@/hooks/use-debounced";
 import { api } from "@/lib/api";
-import { shortId } from "@/lib/format";
+import { INSTRUCTION_LABELS, doorAddress, rupees, shortId } from "@/lib/format";
 import { useLive } from "@/lib/live";
 import { ALL_STORES, useSession } from "@/lib/session";
 import type { PickTask, Product, StockLevel } from "@/lib/types";
@@ -47,6 +47,14 @@ const columns: { status: PickTask["status"]; title: string; hint: string }[] = [
   { status: "PICKED", title: "Ready to pack", hint: "Seal the bag" },
   { status: "PACKED", title: "Packed", hint: "Waiting for / handed to a rider" },
 ];
+
+/** Green while on track, amber past half the promise, red once it is late. */
+function slaTone(elapsedMs: number, etaMinutes: number): string {
+  const promise = Math.max(etaMinutes, 1) * 60_000;
+  if (elapsedMs > promise) return "bg-destructive/10 font-bold text-destructive";
+  if (elapsedMs > promise / 2) return "bg-fizz-soft font-semibold text-fizz";
+  return "bg-success-soft text-success";
+}
 
 function age(iso: string, now: number) {
   const s = Math.max(0, Math.floor((now - new Date(iso).getTime()) / 1000));
@@ -95,12 +103,24 @@ function OrderQueue({ storeId }: { storeId: string }) {
                 >
                   <span className="flex items-center justify-between">
                     <b>#{shortId(t.order_id)}</b>
-                    <span className={cn("text-xs tabular-nums", now - new Date(t.created_at).getTime() > 5 * 60_000 ? "font-bold text-destructive" : "text-muted-foreground")}>
-                      {age(t.created_at, now)}
+                    <span
+                      title="Time since the customer placed the order"
+                      className={cn(
+                        "rounded-full px-1.5 text-xs tabular-nums",
+                        slaTone(now - new Date(t.placed_at ?? t.created_at).getTime(), t.eta_minutes),
+                      )}
+                    >
+                      {age(t.placed_at ?? t.created_at, now)}
                     </span>
                   </span>
                   <span className="text-sm">{t.customer_name || "Customer"} · {t.items.reduce((n, i) => n + i.qty, 0)} items</span>
                   {storeId === ALL_STORES && <span className="text-xs text-muted-foreground">🏬 {t.store_name}</span>}
+                  <span className="flex flex-wrap gap-1">
+                    {t.payment_method === "cod" && (
+                      <span className="rounded bg-fizz-soft px-1.5 py-0.5 text-[11px] font-bold text-fizz">Cash {rupees(t.cash_to_collect_paise)}</span>
+                    )}
+                    {t.instructions?.length > 0 && <span className="rounded bg-muted px-1.5 py-0.5 text-[11px] font-semibold">{t.instructions.length} instruction{t.instructions.length === 1 ? "" : "s"}</span>}
+                  </span>
                   <span className="text-2xl tracking-widest" aria-hidden="true">
                     {t.items.slice(0, 6).map((i) => i.emoji).join("")}
                   </span>
@@ -138,8 +158,20 @@ function PickSheet({ task, onClose, storeId }: { task: PickTask | null; onClose:
         <SheetHeader className="border-b">
           <SheetTitle>Order #{shortId(task.order_id)}</SheetTitle>
           <SheetDescription>
-            {task.customer_name || "Customer"} · {task.address_label}: {task.address_line}
+            {task.customer_name || "Customer"} · {task.address_label}: {doorAddress(task)}
           </SheetDescription>
+          <div className="flex flex-wrap gap-1.5 pt-1">
+            <span className={cn("rounded px-1.5 py-0.5 text-xs font-bold", task.payment_method === "cod" ? "bg-fizz-soft text-fizz" : "bg-success-soft text-success")}>
+              {task.payment_method === "cod" ? `Cash on delivery: collect ${rupees(task.cash_to_collect_paise)}` : "Paid online"}
+            </span>
+            {task.tip_paise > 0 && <span className="rounded bg-muted px-1.5 py-0.5 text-xs font-semibold">Tip {rupees(task.tip_paise)}</span>}
+            {task.instructions?.map((i) => (
+              <span key={i} className="rounded bg-muted px-1.5 py-0.5 text-xs">
+                {INSTRUCTION_LABELS[i] ?? i}
+              </span>
+            ))}
+            {task.delivery_note && <span className="rounded bg-muted px-1.5 py-0.5 text-xs">&ldquo;{task.delivery_note}&rdquo;</span>}
+          </div>
         </SheetHeader>
         <ul className="flex flex-1 flex-col divide-y overflow-y-auto">
           {task.items.map((it) => {
