@@ -90,6 +90,21 @@
         },
         "lng": {
           "type": "number"
+        },
+        "house": {
+          "type": "string"
+        },
+        "floor": {
+          "type": "string"
+        },
+        "landmark": {
+          "type": "string"
+        },
+        "receiver_name": {
+          "type": "string"
+        },
+        "receiver_phone": {
+          "type": "string"
         }
       }
     }

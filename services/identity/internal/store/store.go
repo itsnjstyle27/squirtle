@@ -84,11 +84,12 @@ func (s *Store) UpdateName(ctx context.Context, id, name string) (domain.User, e
 	return scanUser(s.DB.QueryRow(ctx, `UPDATE users SET name = $2 WHERE id = $1 RETURNING `+userCols, id, name))
 }
 
-const addrCols = `id, user_id, label, line, lat, lng, created_at`
+const addrCols = `id, user_id, label, line, lat, lng, created_at, house, floor, landmark, receiver_name, receiver_phone`
 
 func scanAddress(row pgx.Row) (domain.Address, error) {
 	var a domain.Address
-	err := row.Scan(&a.ID, &a.UserID, &a.Label, &a.Line, &a.Lat, &a.Lng, &a.CreatedAt)
+	err := row.Scan(&a.ID, &a.UserID, &a.Label, &a.Line, &a.Lat, &a.Lng, &a.CreatedAt,
+		&a.House, &a.Floor, &a.Landmark, &a.ReceiverName, &a.ReceiverPhone)
 	return a, notFound(err)
 }
 
@@ -104,8 +105,20 @@ func (s *Store) ListAddresses(ctx context.Context, userID string) ([]domain.Addr
 // CreateAddress implements domain.Repo.
 func (s *Store) CreateAddress(ctx context.Context, a domain.Address) (domain.Address, error) {
 	return scanAddress(s.DB.QueryRow(ctx, `
-		INSERT INTO addresses (id, user_id, label, line, lat, lng) VALUES ($1, $2, $3, $4, $5, $6)
-		RETURNING `+addrCols, a.ID, a.UserID, a.Label, a.Line, a.Lat, a.Lng))
+		INSERT INTO addresses (id, user_id, label, line, lat, lng, house, floor, landmark, receiver_name, receiver_phone)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+		RETURNING `+addrCols, a.ID, a.UserID, a.Label, a.Line, a.Lat, a.Lng,
+		a.House, a.Floor, a.Landmark, a.ReceiverName, a.ReceiverPhone))
+}
+
+// UpdateAddress implements domain.Repo.
+func (s *Store) UpdateAddress(ctx context.Context, a domain.Address) (domain.Address, error) {
+	return scanAddress(s.DB.QueryRow(ctx, `
+		UPDATE addresses SET label = $3, line = $4, lat = $5, lng = $6, house = $7, floor = $8,
+		       landmark = $9, receiver_name = $10, receiver_phone = $11, updated_at = now()
+		WHERE id = $1 AND user_id = $2
+		RETURNING `+addrCols, a.ID, a.UserID, a.Label, a.Line, a.Lat, a.Lng,
+		a.House, a.Floor, a.Landmark, a.ReceiverName, a.ReceiverPhone))
 }
 
 // DeleteAddress implements domain.Repo.

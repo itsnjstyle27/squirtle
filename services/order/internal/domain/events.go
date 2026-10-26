@@ -1,5 +1,7 @@
 package domain
 
+import "time"
+
 // Event payloads this service publishes (schemas in /contracts/events) and
 // the slices of other services' events it consumes. Consumers declare only
 // the fields they use, so producers can add fields freely.
@@ -34,25 +36,33 @@ type OrderStatusChanged struct {
 	Reason  string  `json:"reason"`
 }
 
-// OrderConfirmed v1: a paid order handed to the store for picking.
+// OrderConfirmed v1: an order handed to the store for picking (paid online,
+// or cash on delivery). Carries what the store and the rider need.
 type OrderConfirmed struct {
-	OrderID      string          `json:"order_id"`
-	UserID       string          `json:"user_id"`
-	StoreID      string          `json:"store_id"`
-	Store        StoreRef        `json:"store"`
-	CustomerName string          `json:"customer_name"`
-	Address      Address         `json:"address"`
-	Items        []ConfirmedLine `json:"items"`
-	ETAMinutes   int             `json:"eta_minutes"`
+	OrderID       string          `json:"order_id"`
+	UserID        string          `json:"user_id"`
+	StoreID       string          `json:"store_id"`
+	Store         StoreRef        `json:"store"`
+	CustomerName  string          `json:"customer_name"`
+	Address       Address         `json:"address"`
+	Items         []ConfirmedLine `json:"items"`
+	ETAMinutes    int             `json:"eta_minutes"`
+	PlacedAt      time.Time       `json:"placed_at"`
+	PaymentMethod PaymentMethod   `json:"payment_method"`
+	TotalPaise    int64           `json:"total_paise"`
+	TipPaise      int64           `json:"tip_paise"`
+	Instructions  []string        `json:"instructions"`
+	DeliveryNote  string          `json:"delivery_note,omitempty"`
 }
 
 // ConfirmedLine is an OrderConfirmed item.
 type ConfirmedLine struct {
-	ProductID string `json:"product_id"`
-	Name      string `json:"name"`
-	Unit      string `json:"unit"`
-	Emoji     string `json:"emoji"`
-	Qty       int    `json:"qty"`
+	ProductID      string `json:"product_id"`
+	Name           string `json:"name"`
+	Unit           string `json:"unit"`
+	Emoji          string `json:"emoji"`
+	Qty            int    `json:"qty"`
+	UnitPricePaise int64  `json:"unit_price_paise"`
 }
 
 // OrderCancelled v1: the order ended without delivery.

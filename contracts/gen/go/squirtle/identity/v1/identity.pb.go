@@ -74,12 +74,18 @@ func (x *GetAddressRequest) GetAddressId() string {
 }
 
 type Address struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	Label         string                 `protobuf:"bytes,2,opt,name=label,proto3" json:"label,omitempty"`
-	Line          string                 `protobuf:"bytes,3,opt,name=line,proto3" json:"line,omitempty"`
-	Lat           float64                `protobuf:"fixed64,4,opt,name=lat,proto3" json:"lat,omitempty"`
-	Lng           float64                `protobuf:"fixed64,5,opt,name=lng,proto3" json:"lng,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Id    string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	Label string                 `protobuf:"bytes,2,opt,name=label,proto3" json:"label,omitempty"`
+	Line  string                 `protobuf:"bytes,3,opt,name=line,proto3" json:"line,omitempty"`
+	Lat   float64                `protobuf:"fixed64,4,opt,name=lat,proto3" json:"lat,omitempty"`
+	Lng   float64                `protobuf:"fixed64,5,opt,name=lng,proto3" json:"lng,omitempty"`
+	// Door details for the rider; empty when not given.
+	House         string `protobuf:"bytes,6,opt,name=house,proto3" json:"house,omitempty"`
+	Floor         string `protobuf:"bytes,7,opt,name=floor,proto3" json:"floor,omitempty"`
+	Landmark      string `protobuf:"bytes,8,opt,name=landmark,proto3" json:"landmark,omitempty"`
+	ReceiverName  string `protobuf:"bytes,9,opt,name=receiver_name,json=receiverName,proto3" json:"receiver_name,omitempty"`
+	ReceiverPhone string `protobuf:"bytes,10,opt,name=receiver_phone,json=receiverPhone,proto3" json:"receiver_phone,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -149,6 +155,41 @@ func (x *Address) GetLng() float64 {
 	return 0
 }
 
+func (x *Address) GetHouse() string {
+	if x != nil {
+		return x.House
+	}
+	return ""
+}
+
+func (x *Address) GetFloor() string {
+	if x != nil {
+		return x.Floor
+	}
+	return ""
+}
+
+func (x *Address) GetLandmark() string {
+	if x != nil {
+		return x.Landmark
+	}
+	return ""
+}
+
+func (x *Address) GetReceiverName() string {
+	if x != nil {
+		return x.ReceiverName
+	}
+	return ""
+}
+
+func (x *Address) GetReceiverPhone() string {
+	if x != nil {
+		return x.ReceiverPhone
+	}
+	return ""
+}
+
 type GetAddressResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Address       *Address               `protobuf:"bytes,1,opt,name=address,proto3" json:"address,omitempty"`
@@ -209,13 +250,19 @@ const file_squirtle_identity_v1_identity_proto_rawDesc = "" +
 	"\x11GetAddressRequest\x12\x17\n" +
 	"\auser_id\x18\x01 \x01(\tR\x06userId\x12\x1d\n" +
 	"\n" +
-	"address_id\x18\x02 \x01(\tR\taddressId\"g\n" +
+	"address_id\x18\x02 \x01(\tR\taddressId\"\xfb\x01\n" +
 	"\aAddress\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x14\n" +
 	"\x05label\x18\x02 \x01(\tR\x05label\x12\x12\n" +
 	"\x04line\x18\x03 \x01(\tR\x04line\x12\x10\n" +
 	"\x03lat\x18\x04 \x01(\x01R\x03lat\x12\x10\n" +
-	"\x03lng\x18\x05 \x01(\x01R\x03lng\"j\n" +
+	"\x03lng\x18\x05 \x01(\x01R\x03lng\x12\x14\n" +
+	"\x05house\x18\x06 \x01(\tR\x05house\x12\x14\n" +
+	"\x05floor\x18\a \x01(\tR\x05floor\x12\x1a\n" +
+	"\blandmark\x18\b \x01(\tR\blandmark\x12#\n" +
+	"\rreceiver_name\x18\t \x01(\tR\freceiverName\x12%\n" +
+	"\x0ereceiver_phone\x18\n" +
+	" \x01(\tR\rreceiverPhone\"j\n" +
 	"\x12GetAddressResponse\x127\n" +
 	"\aaddress\x18\x01 \x01(\v2\x1d.squirtle.identity.v1.AddressR\aaddress\x12\x1b\n" +
 	"\tuser_name\x18\x02 \x01(\tR\buserName2r\n" +

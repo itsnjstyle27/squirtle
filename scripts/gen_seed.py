@@ -13,6 +13,7 @@ Brands are fictional.
 from __future__ import annotations
 
 import hashlib
+import json
 import re
 from pathlib import Path
 
@@ -234,6 +235,163 @@ def products():
             }
 
 
+# Home-page sections, in display order, and the categories in each.
+SECTIONS = [
+    ("Grocery & Kitchen", ["fruits-vegetables", "dairy-bread-eggs", "atta-rice-dal", "masala-oil", "breakfast-instant", "bakery-biscuits"]),
+    ("Snacks & Drinks", ["snacks-munchies", "cold-drinks-juices", "sweet-tooth", "tea-coffee"]),
+    ("Household Essentials", ["cleaning-essentials"]),
+    ("Beauty & Personal Care", ["personal-care"]),
+]
+
+# Subcategories per category: (name, emoji, blurb, [product names]). Every
+# product appears exactly once; product_details() checks that.
+SUBCATEGORIES = {
+    "fruits-vegetables": [
+        ("Fresh Fruits", "🍎", "Sweet, ripe and picked for the day.", ["Robusta Banana", "Shimla Apple", "Nagpur Orange", "Alphonso Mango", "Green Grapes", "Tender Coconut"]),
+        ("Fresh Vegetables", "🥔", "Everyday vegetables, sorted and fresh.", ["Hybrid Tomato", "Onion", "Potato", "Carrot (Ooty)", "Cucumber"]),
+        ("Leafy, Herbs & Exotics", "🌿", "Greens and exotics for salads and garnish.", ["Coriander Leaves", "Broccoli"]),
+    ],
+    "dairy-bread-eggs": [
+        ("Milk", "🥛", "Fresh pasteurised milk, delivered chilled.", ["Toned Milk", "Full Cream Milk", "Buttermilk"]),
+        ("Curd & Yogurt", "🥣", "Thick, set and naturally creamy.", ["Fresh Curd", "Greek Yogurt"]),
+        ("Butter, Ghee & Paneer", "🧈", "Rich dairy for cooking and spreading.", ["Salted Butter", "Paneer", "Ghee", "Cheese Slices"]),
+        ("Bread & Eggs", "🍞", "Breakfast basics, baked and laid fresh.", ["Whole Wheat Bread", "Milk Bread", "Brown Eggs", "White Eggs"]),
+    ],
+    "snacks-munchies": [
+        ("Chips & Crisps", "🥔", "Crunchy, salty and impossible to share.", ["Salted Potato Chips", "Masala Potato Chips", "Banana Chips", "Nacho Chips"]),
+        ("Namkeen", "🥜", "Classic Indian tea-time munchies.", ["Mixture Namkeen", "Bhujia Sev", "Khakhra Methi", "Roasted Peanuts"]),
+        ("Healthy Snacks", "🌱", "Lighter bites with real ingredients.", ["Makhana Peri Peri", "Trail Mix"]),
+        ("Popcorn & Pretzels", "🍿", "Movie-night favourites.", ["Butter Popcorn", "Pretzels"]),
+    ],
+    "cold-drinks-juices": [
+        ("Soft Drinks", "🥤", "Chilled fizz for any time of day.", ["Cola", "Lemon Soda", "Orange Fizz", "Energy Drink"]),
+        ("Juices", "🧃", "Fruit drinks and natural refreshers.", ["Mango Drink", "Mixed Fruit Juice", "Coconut Water"]),
+        ("Iced Coffee & Tea", "🧋", "Ready-to-drink cafe classics.", ["Cold Coffee", "Iced Tea Peach"]),
+        ("Water & Desi Drinks", "💧", "Packaged water and traditional coolers.", ["Packaged Water", "Jaljeera", "Rose Milk"]),
+    ],
+    "breakfast-instant": [
+        ("Cereals & Oats", "🥣", "A quick, wholesome start to the day.", ["Corn Flakes", "Rolled Oats", "Muesli Fruit & Nut"]),
+        ("Noodles & Pasta", "🍜", "Ready in minutes, loved by everyone.", ["Masala Instant Noodles", "Hakka Noodles", "Pasta Penne"]),
+        ("Ready Mixes & Batter", "🫓", "South Indian breakfasts without the prep.", ["Rava Idli Mix", "Dosa Batter", "Upma Mix", "Ready Poha"]),
+        ("Spreads & Honey", "🍯", "For toast, parathas and everything in between.", ["Peanut Butter Crunchy", "Mixed Fruit Jam", "Honey"]),
+    ],
+    "atta-rice-dal": [
+        ("Atta & Flours", "🌾", "Stone-ground flours for rotis and more.", ["Whole Wheat Atta", "Ragi Flour", "Besan", "Idli Rava"]),
+        ("Rice & Poha", "🍚", "Everyday rice and flattened rice.", ["Sona Masoori Rice", "Basmati Rice", "Brown Rice", "Poha Thick"]),
+        ("Dals & Pulses", "🫘", "Protein-rich staples for every meal.", ["Toor Dal", "Moong Dal", "Chana Dal", "Rajma"]),
+    ],
+    "masala-oil": [
+        ("Edible Oils", "🫒", "Cooking oils for frying, tempering and more.", ["Sunflower Oil", "Groundnut Oil", "Coconut Oil"]),
+        ("Spices & Masalas", "🌶️", "Whole flavour, ground and blended.", ["Turmeric Powder", "Red Chilli Powder", "Garam Masala", "Sambar Powder", "Rasam Powder"]),
+        ("Salt, Sugar & Tamarind", "🧂", "Kitchen essentials you reach for daily.", ["Iodised Salt", "Sugar", "Tamarind"]),
+        ("Sauces & Pickles", "🥫", "Tangy, spicy sides for every plate.", ["Tomato Ketchup", "Mango Pickle"]),
+    ],
+    "sweet-tooth": [
+        ("Chocolates", "🍫", "Smooth, rich and made for sharing.", ["Milk Chocolate Bar", "Dark Chocolate 70%", "Chocolate Wafers"]),
+        ("Indian Sweets", "🍬", "Festive favourites, any day of the year.", ["Mysore Pak", "Gulab Jamun Tin", "Coconut Barfi", "Rasgulla Tin"]),
+        ("Ice Creams & Frozen", "🍨", "Frozen treats delivered cold.", ["Vanilla Ice Cream", "Chocolate Ice Cream", "Kulfi Malai"]),
+        ("Candies & Desserts", "🍮", "Little sweet somethings.", ["Fruit Gummies", "Brownie"]),
+    ],
+    "tea-coffee": [
+        ("Coffee", "☕", "From filter decoction to cold brew.", ["Filter Coffee Powder", "Instant Coffee", "Coffee Beans Medium Roast", "Cold Brew Pack"]),
+        ("Tea", "🍵", "Strong chai, green tea and calming infusions.", ["Assam Tea", "Green Tea Bags", "Masala Chai Mix", "Chamomile Tea", "Lemon Ginger Tea"]),
+        ("Health Drinks", "💪", "Malted and nutty mixes for milk.", ["Malt Health Drink", "Cocoa Drink Powder", "Badam Milk Mix"]),
+    ],
+    "bakery-biscuits": [
+        ("Cookies", "🍪", "Buttery, crumbly and freshly baked.", ["Butter Cookies", "Chocolate Chip Cookies", "Coconut Cookies"]),
+        ("Biscuits & Rusk", "🥠", "Tea-time partners for dunking.", ["Marie Biscuits", "Cream Sandwich Biscuits", "Digestive Biscuits", "Salted Crackers", "Rusk"]),
+        ("Breads, Buns & Cakes", "🥐", "Soft bakes for breakfast and snacks.", ["Croissant", "Pav Buns", "Plum Cake", "Garlic Bread"]),
+    ],
+    "cleaning-essentials": [
+        ("Dishwash", "🍽️", "Cuts grease, gentle on hands.", ["Dishwash Liquid", "Dishwash Bar", "Scrub Sponges"]),
+        ("Laundry", "🧺", "Bright whites and fresh colours.", ["Detergent Powder", "Liquid Detergent"]),
+        ("Home Cleaners", "🧽", "Sparkling floors, glass and bathrooms.", ["Floor Cleaner", "Toilet Cleaner", "Glass Cleaner", "Mosquito Repellent"]),
+        ("Paper & Disposables", "🧻", "Rolls, towels and bags for the home.", ["Garbage Bags", "Kitchen Towels", "Toilet Rolls"]),
+    ],
+    "personal-care": [
+        ("Bath & Body", "🧼", "Everyday care from head to toe.", ["Sandal Soap", "Body Lotion", "Hand Wash", "Deodorant"]),
+        ("Face & Skin", "🧴", "Cleanse, protect and moisturise.", ["Neem Face Wash", "Sunscreen SPF 50", "Lip Balm"]),
+        ("Hair Care", "💆", "Nourish and strengthen.", ["Herbal Shampoo", "Coconut Hair Oil"]),
+        ("Oral Care & Hygiene", "🪥", "Fresh breath and daily hygiene.", ["Toothpaste", "Toothbrush Soft", "Cotton Buds"]),
+    ],
+}
+
+# Per-category product facts shown on the product page:
+# (shelf life, storage, max units per order).
+CATEGORY_FACTS = {
+    "fruits-vegetables": ("2-5 days", "Store in a cool, dry place; refrigerate after cutting", 4),
+    "dairy-bread-eggs": ("2-7 days", "Keep refrigerated below 4 °C", 6),
+    "snacks-munchies": ("3-6 months", "Store in a cool, dry place; reseal after opening", 10),
+    "cold-drinks-juices": ("6-9 months", "Best served chilled; refrigerate after opening", 12),
+    "breakfast-instant": ("6-12 months", "Store in an airtight container", 8),
+    "atta-rice-dal": ("6-12 months", "Store in an airtight container away from moisture", 6),
+    "masala-oil": ("9-12 months", "Store away from direct sunlight", 6),
+    "sweet-tooth": ("1-9 months", "Store in a cool place; frozen items below -18 °C", 8),
+    "tea-coffee": ("9-12 months", "Keep the pack tightly closed", 8),
+    "bakery-biscuits": ("3 days to 6 months", "Store in a cool, dry place", 8),
+    "cleaning-essentials": ("24-36 months", "Keep out of reach of children", 6),
+    "personal-care": ("24-36 months", "Store below 30 °C, away from sunlight", 6),
+}
+
+# Everyday staples shown in the Bestsellers rail.
+BESTSELLERS = {
+    "Robusta Banana", "Hybrid Tomato", "Onion", "Potato", "Toned Milk", "Fresh Curd", "Brown Eggs",
+    "Whole Wheat Bread", "Paneer", "Salted Potato Chips", "Cola", "Masala Instant Noodles",
+    "Whole Wheat Atta", "Sona Masoori Rice", "Toor Dal", "Sunflower Oil", "Milk Chocolate Bar",
+    "Filter Coffee Powder", "Marie Biscuits", "Dishwash Liquid", "Toothpaste", "Packaged Water",
+}
+
+# Local names people search by.
+KEYWORDS = {
+    "Robusta Banana": "kela fruit", "Shimla Apple": "seb fruit", "Nagpur Orange": "santra fruit",
+    "Alphonso Mango": "aam hapus fruit", "Hybrid Tomato": "tamatar sabzi", "Onion": "pyaz pyaaz kanda sabzi",
+    "Potato": "aloo batata sabzi", "Carrot (Ooty)": "gajar", "Cucumber": "kheera", "Coriander Leaves": "dhania kothimbir cilantro",
+    "Tender Coconut": "nariyal elaneer", "Toned Milk": "doodh dudh", "Full Cream Milk": "doodh dudh",
+    "Fresh Curd": "dahi yogurt", "Buttermilk": "chaas majjige", "Paneer": "cottage cheese", "Ghee": "desi ghee",
+    "Brown Eggs": "anda", "White Eggs": "anda", "Whole Wheat Atta": "gehu flour aata", "Ragi Flour": "nachni finger millet",
+    "Besan": "gram flour", "Toor Dal": "arhar tuvar lentils", "Moong Dal": "green gram lentils",
+    "Chana Dal": "bengal gram lentils", "Rajma": "kidney beans", "Sugar": "cheeni shakkar", "Iodised Salt": "namak",
+    "Turmeric Powder": "haldi", "Red Chilli Powder": "lal mirch", "Tamarind": "imli", "Masala Instant Noodles": "maggi noodles",
+    "Rusk": "toast", "Pav Buns": "bun bread", "Detergent Powder": "washing powder surf", "Dishwash Bar": "vim soap",
+    "Packaged Water": "bottle pani mineral", "Cola": "coke soft drink", "Toothpaste": "colgate paste",
+    "Mosquito Repellent": "machar", "Jaljeera": "jal jeera", "Mysore Pak": "mithai sweet", "Coconut Barfi": "mithai sweet",
+}
+
+
+def sub_id(cat_id: str, name: str) -> str:
+    return f"{PREFIXES[cat_id]}-{slug(name)}"
+
+
+def product_details():
+    """Yields catalog detail rows for every product, in catalog order."""
+    by_name = {}
+    for cat_id, subs in SUBCATEGORIES.items():
+        for sname, _, blurb, names in subs:
+            for n in names:
+                if (cat_id, n) in by_name:
+                    raise SystemExit(f"{n} is in two subcategories")
+                by_name[(cat_id, n)] = (sub_id(cat_id, sname), sname, blurb)
+    for p in products():
+        key = (p["category_id"], p["name"])
+        if key not in by_name:
+            raise SystemExit(f"no subcategory for {key}")
+        sid, sname, blurb = by_name[key]
+        shelf, storage, max_q = CATEGORY_FACTS[p["category_id"]]
+        h = int(hashlib.sha256(p["id"].encode()).hexdigest(), 16)
+        best = p["name"] in BESTSELLERS
+        yield {
+            "id": p["id"], "subcategory_id": sid,
+            "description": f"{p['name']} by {p['brand']}, {p['unit']}. {blurb} Packed at your nearest Squirtle store and delivered in minutes.",
+            "highlights": [
+                {"label": "Type", "value": sname}, {"label": "Unit", "value": p["unit"]},
+                {"label": "Brand", "value": p["brand"]}, {"label": "Shelf life", "value": shelf},
+                {"label": "Storage", "value": storage}, {"label": "Country of origin", "value": "India"},
+            ],
+            "max_per_order": max_q, "bestseller": best,
+            "popularity": (90 if best else 0) + h % 10 + (h >> 8) % 40,
+            "keywords": KEYWORDS.get(p["name"], ""),
+        }
+
 def stock_level(store_id: str, product_id: str) -> int:
     """Deterministic pseudo-random stock: mostly healthy, some low, a few out."""
     h = int(hashlib.sha256(f"{store_id}/{product_id}".encode()).hexdigest(), 16)
@@ -266,6 +424,69 @@ def catalog_sql() -> str:
     ]
     lines.append(",\n".join(rows) + ";\n")
     return "\n".join(lines)
+
+
+def catalog_details_sql() -> str:
+    """Migration 0003: sections, subcategories and product details. Written as
+    ALTER + UPDATE so databases seeded by 0002 upgrade in place."""
+    out = [
+        "ALTER TABLE categories ADD COLUMN section TEXT NOT NULL DEFAULT 'More';\n",
+        "CREATE TABLE subcategories (\n"
+        "    id          TEXT PRIMARY KEY,\n"
+        "    category_id TEXT NOT NULL REFERENCES categories (id),\n"
+        "    name        TEXT NOT NULL,\n"
+        "    emoji       TEXT NOT NULL,\n"
+        "    position    INT  NOT NULL\n"
+        ");\n",
+        "ALTER TABLE products\n"
+        "    ADD COLUMN subcategory_id TEXT REFERENCES subcategories (id),\n"
+        "    ADD COLUMN description    TEXT    NOT NULL DEFAULT '',\n"
+        "    ADD COLUMN highlights     JSONB   NOT NULL DEFAULT '[]'::jsonb,\n"
+        "    ADD COLUMN max_per_order  INT     NOT NULL DEFAULT 10 CHECK (max_per_order BETWEEN 1 AND 20),\n"
+        "    ADD COLUMN popularity     INT     NOT NULL DEFAULT 0,\n"
+        "    ADD COLUMN bestseller     BOOLEAN NOT NULL DEFAULT false,\n"
+        "    ADD COLUMN keywords       TEXT    NOT NULL DEFAULT '';\n",
+        "-- Search now also matches local names (\"pyaz\" finds onion).\n"
+        "ALTER TABLE products DROP COLUMN search;\n"
+        "ALTER TABLE products ADD COLUMN search TEXT GENERATED ALWAYS AS (lower(name || ' ' || brand || ' ' || keywords)) STORED;\n"
+        "CREATE INDEX products_search_trgm_idx ON products USING gin (search gin_trgm_ops);\n"
+        "CREATE INDEX products_subcategory_idx ON products (subcategory_id) WHERE active;\n",
+    ]
+    cases = []
+    for section, cats in SECTIONS:
+        for c in cats:
+            cases.append(f"  WHEN {q(c)} THEN {q(section)}")
+    out.append("UPDATE categories SET section = CASE id\n" + "\n".join(cases) + "\n  ELSE section END;\n")
+    rows = []
+    for cat_id, subs in SUBCATEGORIES.items():
+        for i, (name, emoji, _, _) in enumerate(subs):
+            rows.append(f"  ({q(sub_id(cat_id, name))}, {q(cat_id)}, {q(name)}, {q(emoji)}, {i})")
+    out.append("INSERT INTO subcategories (id, category_id, name, emoji, position) VALUES\n" + ",\n".join(rows) + ";\n")
+    rows = []
+    for d in product_details():
+        rows.append(
+            f"  ({q(d['id'])}, {q(d['subcategory_id'])}, {q(d['description'])}, "
+            f"{q(json.dumps(d['highlights'], ensure_ascii=False))}, {d['max_per_order']}, {d['popularity']}, "
+            f"{'true' if d['bestseller'] else 'false'}, {q(d['keywords'])})"
+        )
+    out.append(
+        "UPDATE products AS p SET subcategory_id = v.sub, description = v.descr, highlights = v.hl::jsonb,\n"
+        "       max_per_order = v.max_q, popularity = v.pop, bestseller = v.best, keywords = v.kw\n"
+        "FROM (VALUES\n" + ",\n".join(rows) + "\n) AS v (id, sub, descr, hl, max_q, pop, best, kw)\n"
+        "WHERE p.id = v.id;\n"
+    )
+    return "\n".join(out)
+
+
+CATALOG_DETAILS_DOWN = """DROP INDEX IF EXISTS products_subcategory_idx;
+ALTER TABLE products DROP COLUMN search;
+ALTER TABLE products ADD COLUMN search TEXT GENERATED ALWAYS AS (lower(name || ' ' || brand)) STORED;
+CREATE INDEX products_search_trgm_idx ON products USING gin (search gin_trgm_ops);
+ALTER TABLE products DROP COLUMN subcategory_id, DROP COLUMN description, DROP COLUMN highlights,
+    DROP COLUMN max_per_order, DROP COLUMN popularity, DROP COLUMN bestseller, DROP COLUMN keywords;
+DROP TABLE subcategories;
+ALTER TABLE categories DROP COLUMN section;
+"""
 
 
 def stores_sql() -> str:
@@ -330,6 +551,8 @@ def fulfilment_sql() -> str:
 def main() -> None:
     write(ROOT / "services/catalog/migrations/0002_seed.up.sql", catalog_sql())
     write(ROOT / "services/catalog/migrations/0002_seed.down.sql", "DELETE FROM products;\nDELETE FROM categories;\n")
+    write(ROOT / "services/catalog/migrations/0003_details.up.sql", catalog_details_sql())
+    write(ROOT / "services/catalog/migrations/0003_details.down.sql", CATALOG_DETAILS_DOWN)
     write(ROOT / "services/inventory/migrations/0002_seed.up.sql", inventory_sql())
     write(ROOT / "services/inventory/migrations/0002_seed.down.sql", "DELETE FROM stock;\nDELETE FROM stores;\n")
     write(ROOT / "services/fulfilment/migrations/0002_seed.up.sql", fulfilment_sql())

@@ -66,15 +66,17 @@ func (x *GetProductsRequest) GetProductIds() []string {
 }
 
 type Product struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	Name          string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
-	Unit          string                 `protobuf:"bytes,3,opt,name=unit,proto3" json:"unit,omitempty"`
-	PricePaise    int64                  `protobuf:"varint,4,opt,name=price_paise,json=pricePaise,proto3" json:"price_paise,omitempty"`
-	MrpPaise      int64                  `protobuf:"varint,5,opt,name=mrp_paise,json=mrpPaise,proto3" json:"mrp_paise,omitempty"`
-	Emoji         string                 `protobuf:"bytes,6,opt,name=emoji,proto3" json:"emoji,omitempty"`
-	CategoryId    string                 `protobuf:"bytes,7,opt,name=category_id,json=categoryId,proto3" json:"category_id,omitempty"`
-	Active        bool                   `protobuf:"varint,8,opt,name=active,proto3" json:"active,omitempty"`
+	state      protoimpl.MessageState `protogen:"open.v1"`
+	Id         string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	Name       string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	Unit       string                 `protobuf:"bytes,3,opt,name=unit,proto3" json:"unit,omitempty"`
+	PricePaise int64                  `protobuf:"varint,4,opt,name=price_paise,json=pricePaise,proto3" json:"price_paise,omitempty"`
+	MrpPaise   int64                  `protobuf:"varint,5,opt,name=mrp_paise,json=mrpPaise,proto3" json:"mrp_paise,omitempty"`
+	Emoji      string                 `protobuf:"bytes,6,opt,name=emoji,proto3" json:"emoji,omitempty"`
+	CategoryId string                 `protobuf:"bytes,7,opt,name=category_id,json=categoryId,proto3" json:"category_id,omitempty"`
+	Active     bool                   `protobuf:"varint,8,opt,name=active,proto3" json:"active,omitempty"`
+	// Most units of this product one order may contain.
+	MaxPerOrder   int32 `protobuf:"varint,9,opt,name=max_per_order,json=maxPerOrder,proto3" json:"max_per_order,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -165,6 +167,13 @@ func (x *Product) GetActive() bool {
 	return false
 }
 
+func (x *Product) GetMaxPerOrder() int32 {
+	if x != nil {
+		return x.MaxPerOrder
+	}
+	return 0
+}
+
 type GetProductsResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Products      []*Product             `protobuf:"bytes,1,rep,name=products,proto3" json:"products,omitempty"`
@@ -216,7 +225,7 @@ const file_squirtle_catalog_v1_catalog_proto_rawDesc = "" +
 	"!squirtle/catalog/v1/catalog.proto\x12\x13squirtle.catalog.v1\"5\n" +
 	"\x12GetProductsRequest\x12\x1f\n" +
 	"\vproduct_ids\x18\x01 \x03(\tR\n" +
-	"productIds\"\xce\x01\n" +
+	"productIds\"\xf2\x01\n" +
 	"\aProduct\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x12\n" +
@@ -227,7 +236,8 @@ const file_squirtle_catalog_v1_catalog_proto_rawDesc = "" +
 	"\x05emoji\x18\x06 \x01(\tR\x05emoji\x12\x1f\n" +
 	"\vcategory_id\x18\a \x01(\tR\n" +
 	"categoryId\x12\x16\n" +
-	"\x06active\x18\b \x01(\bR\x06active\"O\n" +
+	"\x06active\x18\b \x01(\bR\x06active\x12\"\n" +
+	"\rmax_per_order\x18\t \x01(\x05R\vmaxPerOrder\"O\n" +
 	"\x13GetProductsResponse\x128\n" +
 	"\bproducts\x18\x01 \x03(\v2\x1c.squirtle.catalog.v1.ProductR\bproducts2r\n" +
 	"\x0eCatalogService\x12`\n" +

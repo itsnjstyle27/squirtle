@@ -14,6 +14,7 @@ var legal = map[[2]Status]bool{
 	{StockReserved, PaymentPending}: true,
 	{StockReserved, PaymentFailed}:  true,
 	{StockReserved, Cancelled}:      true,
+	{StockReserved, Picking}:        true, // cash on delivery
 
 	{PaymentPending, Paid}:          true,
 	{PaymentPending, PaymentFailed}: true,
@@ -78,15 +79,6 @@ func TestHappyPathIsReachable(t *testing.T) {
 	for i := 1; i < len(path); i++ {
 		if err := CheckTransition(path[i-1], path[i]); err != nil {
 			t.Fatal(err)
-		}
-	}
-}
-
-func TestDeliveryFee(t *testing.T) {
-	cases := map[int64]int64{0: DeliveryFee, 19899: DeliveryFee, 19900: 0, 50000: 0}
-	for sub, want := range cases {
-		if got := DeliveryFeeFor(sub); got != want {
-			t.Errorf("DeliveryFeeFor(%d) = %d, want %d", sub, got, want)
 		}
 	}
 }

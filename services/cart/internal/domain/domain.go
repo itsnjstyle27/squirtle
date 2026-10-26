@@ -5,6 +5,7 @@ package domain
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 )
@@ -27,6 +28,16 @@ type InsufficientStock struct{ Available int }
 
 func (e InsufficientStock) Error() string { return "not enough stock" }
 
+// OverLimit is returned when a quantity exceeds the product's per-order limit.
+type OverLimit struct {
+	Name  string
+	Limit int
+}
+
+func (e OverLimit) Error() string {
+	return fmt.Sprintf("you can add at most %d of %s", e.Limit, e.Name)
+}
+
 // Line is one stored cart line.
 type Line struct {
 	ProductID string
@@ -43,6 +54,7 @@ type View struct {
 	MRPPaise       int64  `json:"mrp_paise"`
 	Qty            int    `json:"qty"`
 	Available      int    `json:"available"`
+	MaxPerOrder    int    `json:"max_per_order"`
 	LineTotalPaise int64  `json:"line_total_paise"`
 }
 
@@ -60,6 +72,7 @@ type Product struct {
 	ID, Name, Unit, Emoji string
 	PricePaise, MRPPaise  int64
 	Active                bool
+	MaxPerOrder           int // 0 means no product-specific limit
 }
 
 // Repo stores carts (Redis).
@@ -116,7 +129,7 @@ func (s *Service) Get(ctx context.Context, userID, storeID string) (Cart, error)
 		}
 		v := View{
 			ProductID: p.ID, Name: p.Name, Unit: p.Unit, Emoji: p.Emoji, PricePaise: p.PricePaise, MRPPaise: p.MRPPaise,
-			Qty: l.Qty, Available: avail[l.ProductID], LineTotalPaise: int64(l.Qty) * p.PricePaise,
+			Qty: l.Qty, Available: avail[l.ProductID], MaxPerOrder: p.MaxPerOrder, LineTotalPaise: int64(l.Qty) * p.PricePaise,
 		}
 		cart.Items = append(cart.Items, v)
 		cart.ItemCount += v.Qty
@@ -145,8 +158,12 @@ func (s *Service) SetQty(ctx context.Context, userID, storeID, productID string,
 		if err != nil {
 			return Cart{}, err
 		}
-		if p, ok := products[productID]; !ok || !p.Active {
+		p, ok := products[productID]
+		if !ok || !p.Active {
 			return Cart{}, ErrUnknownProduct
+		}
+		if p.MaxPerOrder > 0 && qty > p.MaxPerOrder {
+			return Cart{}, OverLimit{Name: p.Name, Limit: p.MaxPerOrder}
 		}
 		avail, err := s.Inventory.Available(ctx, storeID, []string{productID})
 		if err != nil {

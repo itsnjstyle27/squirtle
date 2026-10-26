@@ -20,6 +20,7 @@ var (
 	ErrUnmarkedItems = errors.New("mark every item as picked or missing first")
 	ErrBadQty        = errors.New("picked_qty must be between 0 and the ordered qty")
 	ErrWrongCode     = errors.New("that is not the delivery code for this order")
+	ErrCollectCash   = errors.New("collect the cash first: this is a cash on delivery order")
 )
 
 // Pick task statuses.
@@ -45,12 +46,13 @@ const (
 
 // Item is one line on a pick list.
 type Item struct {
-	ProductID string `json:"product_id"`
-	Name      string `json:"name"`
-	Unit      string `json:"unit"`
-	Emoji     string `json:"emoji"`
-	Qty       int    `json:"qty"`
-	PickedQty *int   `json:"picked_qty"`
+	ProductID      string `json:"product_id"`
+	Name           string `json:"name"`
+	Unit           string `json:"unit"`
+	Emoji          string `json:"emoji"`
+	Qty            int    `json:"qty"`
+	PickedQty      *int   `json:"picked_qty"`
+	UnitPricePaise int64  `json:"unit_price_paise"`
 }
 
 // Task is a pick task (the store's view of an order).
@@ -71,6 +73,32 @@ type Task struct {
 	UpdatedAt    time.Time `json:"updated_at"`
 	Items        []Item    `json:"items"`
 	Delivery     *Delivery `json:"delivery"`
+	// From the order: the SLA clock, payment and the rider's door details.
+	PlacedAt        time.Time `json:"placed_at"`
+	PaymentMethod   string    `json:"payment_method"`
+	TotalPaise      int64     `json:"total_paise"`
+	TipPaise        int64     `json:"tip_paise"`
+	CashToCollect   int64     `json:"cash_to_collect_paise"`
+	Instructions    []string  `json:"instructions"`
+	DeliveryNote    string    `json:"delivery_note"`
+	AddressHouse    string    `json:"address_house"`
+	AddressFloor    string    `json:"address_floor"`
+	AddressLandmark string    `json:"address_landmark"`
+	ReceiverPhone   string    `json:"receiver_phone"`
+}
+
+// CashDue is what the rider collects for a cash on delivery order: the total
+// less anything the picker could not find. Zero for prepaid orders.
+func CashDue(paymentMethod string, total int64, items []Item) int64 {
+	if paymentMethod != "cod" {
+		return 0
+	}
+	for _, it := range items {
+		if it.PickedQty != nil && *it.PickedQty < it.Qty {
+			total -= int64(it.Qty-*it.PickedQty) * it.UnitPricePaise
+		}
+	}
+	return max(total, 0)
 }
 
 // Rider is a delivery partner.
@@ -220,13 +248,23 @@ type OrderConfirmed struct {
 	} `json:"store"`
 	CustomerName string `json:"customer_name"`
 	Address      struct {
-		Label string  `json:"label"`
-		Line  string  `json:"line"`
-		Lat   float64 `json:"lat"`
-		Lng   float64 `json:"lng"`
+		Label         string  `json:"label"`
+		Line          string  `json:"line"`
+		Lat           float64 `json:"lat"`
+		Lng           float64 `json:"lng"`
+		House         string  `json:"house"`
+		Floor         string  `json:"floor"`
+		Landmark      string  `json:"landmark"`
+		ReceiverPhone string  `json:"receiver_phone"`
 	} `json:"address"`
-	Items      []Item `json:"items"`
-	ETAMinutes int    `json:"eta_minutes"`
+	Items         []Item    `json:"items"`
+	ETAMinutes    int       `json:"eta_minutes"`
+	PlacedAt      time.Time `json:"placed_at"`
+	PaymentMethod string    `json:"payment_method"`
+	TotalPaise    int64     `json:"total_paise"`
+	TipPaise      int64     `json:"tip_paise"`
+	Instructions  []string  `json:"instructions"`
+	DeliveryNote  string    `json:"delivery_note"`
 }
 
 // OrderCancelled is consumed to stop work on a cancelled order.

@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"math/big"
 	"net/mail"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -43,10 +44,16 @@ type Address struct {
 	ID        string    `json:"id"`
 	UserID    string    `json:"-"`
 	Label     string    `json:"label"`
-	Line      string    `json:"line"`
+	Line      string    `json:"line"` // area, street, locality (from the map pin or typed)
 	Lat       float64   `json:"lat"`
 	Lng       float64   `json:"lng"`
 	CreatedAt time.Time `json:"created_at"`
+	// What the rider needs at the door.
+	House         string `json:"house"`          // flat / house no. / building
+	Floor         string `json:"floor"`          // optional
+	Landmark      string `json:"landmark"`       // optional
+	ReceiverName  string `json:"receiver_name"`  // optional: ordering for someone else
+	ReceiverPhone string `json:"receiver_phone"` // optional, 10-digit Indian mobile
 }
 
 // Challenge is a pending OTP.
@@ -69,6 +76,7 @@ type Repo interface {
 	UpdateName(ctx context.Context, id, name string) (User, error)
 	ListAddresses(ctx context.Context, userID string) ([]Address, error)
 	CreateAddress(ctx context.Context, a Address) (Address, error)
+	UpdateAddress(ctx context.Context, a Address) (Address, error)
 	DeleteAddress(ctx context.Context, userID, id string) error
 	GetAddress(ctx context.Context, userID, id string) (Address, error)
 }
@@ -176,16 +184,52 @@ func (s *Service) UpdateName(ctx context.Context, userID, name string) (User, er
 
 // AddAddress validates and stores an address.
 func (s *Service) AddAddress(ctx context.Context, a Address) (Address, error) {
-	a.Label = strings.TrimSpace(a.Label)
-	a.Line = strings.TrimSpace(a.Line)
+	a, err := ValidateAddress(a)
+	if err != nil {
+		return Address{}, err
+	}
+	a.ID = s.NewID()
+	return s.Repo.CreateAddress(ctx, a)
+}
+
+// UpdateAddress validates and replaces one of the user's addresses.
+func (s *Service) UpdateAddress(ctx context.Context, a Address) (Address, error) {
+	a, err := ValidateAddress(a)
+	if err != nil {
+		return Address{}, err
+	}
+	return s.Repo.UpdateAddress(ctx, a)
+}
+
+var phoneDigits = regexp.MustCompile(`^[6-9][0-9]{9}$`)
+
+// ValidateAddress trims every field and checks lengths, the location and the
+// receiver's phone number (a 10-digit Indian mobile, "+91" optional).
+func ValidateAddress(a Address) (Address, error) {
+	trim := func(s *string) { *s = strings.TrimSpace(*s) }
+	for _, f := range []*string{&a.Label, &a.Line, &a.House, &a.Floor, &a.Landmark, &a.ReceiverName, &a.ReceiverPhone} {
+		trim(f)
+	}
+	phone := strings.NewReplacer(" ", "", "-", "").Replace(a.ReceiverPhone)
+	phone = strings.TrimPrefix(strings.TrimPrefix(phone, "+91"), "0")
 	switch {
 	case a.Label == "" || len(a.Label) > 30:
 		return Address{}, ValidationError{"label", "must be 1-30 characters"}
 	case a.Line == "" || len(a.Line) > 200:
 		return Address{}, ValidationError{"line", "must be 1-200 characters"}
+	case len(a.House) > 120:
+		return Address{}, ValidationError{"house", "must be at most 120 characters"}
+	case len(a.Floor) > 30:
+		return Address{}, ValidationError{"floor", "must be at most 30 characters"}
+	case len(a.Landmark) > 120:
+		return Address{}, ValidationError{"landmark", "must be at most 120 characters"}
+	case len(a.ReceiverName) > 80:
+		return Address{}, ValidationError{"receiver_name", "must be at most 80 characters"}
+	case phone != "" && !phoneDigits.MatchString(phone):
+		return Address{}, ValidationError{"receiver_phone", "must be a 10-digit mobile number"}
 	case a.Lat < -90 || a.Lat > 90 || a.Lng < -180 || a.Lng > 180 || (a.Lat == 0 && a.Lng == 0):
 		return Address{}, ValidationError{"lat", "lat/lng must be a real location"}
 	}
-	a.ID = s.NewID()
-	return s.Repo.CreateAddress(ctx, a)
+	a.ReceiverPhone = phone
+	return a, nil
 }

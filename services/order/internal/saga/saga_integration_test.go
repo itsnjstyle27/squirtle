@@ -4,6 +4,7 @@ package saga
 
 import (
 	"context"
+	"errors"
 	"log"
 	"log/slog"
 	"os"
@@ -164,8 +165,13 @@ func newEnv(t *testing.T) *env {
 	return e
 }
 
-// place inserts an order (total ₹300 = 2 x ₹100 + 1 x ₹100) and its first task.
+// place inserts an online-paid order (total ₹300 = 2 x ₹100 + 1 x ₹100) and its first task.
 func (e *env) place(t *testing.T) string {
+	t.Helper()
+	return e.placeWith(t, domain.PayOnline)
+}
+
+func (e *env) placeWith(t *testing.T, method domain.PaymentMethod) string {
 	t.Helper()
 	ctx := context.Background()
 	o := domain.Order{
@@ -175,7 +181,7 @@ func (e *env) place(t *testing.T) string {
 			{ProductID: "a", Name: "A", UnitPricePaise: 10000, Qty: 2},
 			{ProductID: "b", Name: "B", UnitPricePaise: 10000, Qty: 1},
 		},
-		SubtotalPaise: 30000, TotalPaise: 30000,
+		SubtotalPaise: 30000, TotalPaise: 30000, PaymentMethod: method,
 	}
 	err := pgx.BeginFunc(ctx, e.pool, func(tx pgx.Tx) error {
 		if _, err := e.saga.Store.Insert(ctx, tx, &o, ""); err != nil {
@@ -446,4 +452,95 @@ func (e *env) watchdogOnce(t *testing.T) {
 	defer cancel()
 	_ = e.saga.RunWatchdog(ctx) // one tick fires after 2s
 	e.drain(t)
+}
+
+func (e *env) order(t *testing.T, id string) domain.Order {
+	t.Helper()
+	o, err := e.saga.Store.Get(context.Background(), e.pool, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return o
+}
+
+var allPicked = map[string]any{"lines": []map[string]any{{"product_id": "a", "picked_qty": 2}, {"product_id": "b", "picked_qty": 1}}}
+
+// deliver takes an order that is PICKING through to DELIVERED.
+func (e *env) deliver(t *testing.T, id string) {
+	t.Helper()
+	e.event(t, id, "OrderPicked", allPicked)
+	e.event(t, id, "OrderPacked", allPicked)
+	e.event(t, id, "RiderAssigned", map[string]any{"rider": map[string]string{"id": "r1", "name": "Arjun"}, "delivery_code": "4821"})
+	e.event(t, id, "DeliveryStarted", nil)
+	e.event(t, id, "OrderDelivered", nil)
+	expect(t, e.status(t, id), domain.Delivered)
+}
+
+func TestCashOnDeliveryGoesStraightToTheStore(t *testing.T) {
+	e := newEnv(t)
+	id := e.placeWith(t, domain.PayCOD)
+	e.drain(t)
+	expect(t, e.status(t, id), domain.Picking)
+	o := e.order(t, id)
+	if o.PaymentIntentID != nil || e.inv.called("confirm") != 1 || o.AmountToCollectPaise != 30000 {
+		t.Fatalf("intent=%v confirm=%d collect=%d", o.PaymentIntentID, e.inv.called("confirm"), o.AmountToCollectPaise)
+	}
+	var method string
+	_ = e.pool.QueryRow(context.Background(), `SELECT payload->'payload'->>'payment_method' FROM outbox WHERE event_type = 'OrderConfirmed'`).Scan(&method)
+	if method != "cod" {
+		t.Fatalf("OrderConfirmed payment_method = %q", method)
+	}
+
+	// A missing item is not refunded (nothing was paid); the rider collects less.
+	e.event(t, id, "OrderPicked", map[string]any{"lines": []map[string]any{{"product_id": "a", "picked_qty": 2}, {"product_id": "b", "picked_qty": 0}}})
+	if got := e.order(t, id).AmountToCollectPaise; got != 20000 || e.pay.refunded() != 0 {
+		t.Fatalf("collect=%d refunded=%d", got, e.pay.refunded())
+	}
+}
+
+func TestCashOnDeliveryCancelReleasesWithoutRefund(t *testing.T) {
+	e := newEnv(t)
+	id := e.placeWith(t, domain.PayCOD)
+	e.drain(t)
+	o := e.order(t, id)
+	if _, err := e.saga.Cancel(context.Background(), id, o.UserID); err != nil {
+		t.Fatal(err)
+	}
+	e.drain(t)
+	expect(t, e.status(t, id), domain.Cancelled)
+	if e.inv.called("release") != 1 || e.pay.refunded() != 0 {
+		t.Fatalf("release=%d refunded=%d", e.inv.called("release"), e.pay.refunded())
+	}
+}
+
+func TestIssueReportRefundsEachItemOnce(t *testing.T) {
+	e := newEnv(t)
+	id := e.toPaymentPending(t)
+	e.event(t, id, "PaymentSucceeded", nil)
+	user := e.order(t, id).UserID
+	ctx := context.Background()
+
+	if err := e.saga.ReportIssue(ctx, id, user, "damaged", "", []IssueItem{{ProductID: "a", Qty: 1}}); !errors.Is(err, ErrIssueNotDelivered) {
+		t.Fatalf("before delivery: %v", err)
+	}
+	e.deliver(t, id)
+	if err := e.saga.ReportIssue(ctx, id, user, "damaged", "milk packet leaked", []IssueItem{{ProductID: "a", Qty: 1}}); err != nil {
+		t.Fatal(err)
+	}
+	e.drain(t)
+	if e.pay.refunds[id+":issue-a"] != 10000 {
+		t.Fatalf("refunds %v", e.pay.refunds)
+	}
+	if err := e.saga.ReportIssue(ctx, id, user, "missing", "", []IssueItem{{ProductID: "a", Qty: 1}}); !errors.Is(err, ErrIssueDuplicate) {
+		t.Fatalf("second report: %v", err)
+	}
+	if err := e.saga.ReportIssue(ctx, id, user, "missing", "", []IssueItem{{ProductID: "b", Qty: 5}}); !errors.Is(err, ErrIssueInvalid) {
+		t.Fatalf("too many units: %v", err)
+	}
+	if err := e.saga.ReportIssue(ctx, id, uuid.NewString(), "missing", "", []IssueItem{{ProductID: "b", Qty: 1}}); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("someone else's order: %v", err)
+	}
+	if is := e.order(t, id).Issues; len(is) != 1 || is[0].RefundPaise != 10000 || is[0].Kind != "damaged" {
+		t.Fatalf("issues %+v", is)
+	}
 }

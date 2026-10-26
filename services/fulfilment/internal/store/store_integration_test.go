@@ -9,6 +9,7 @@ import (
 	"os"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -110,7 +111,7 @@ func TestDeliveryLifecycleFreesTheRider(t *testing.T) {
 	if err := st.StartDelivery(ctx, id, 30); err == nil {
 		t.Fatal("starting twice must fail")
 	}
-	if err := st.DeliverWithCode(ctx, id, "0000"); err == nil || !errors.Is(err, domain.ErrWrongCode) {
+	if err := st.DeliverWithCode(ctx, id, "0000", false); err == nil || !errors.Is(err, domain.ErrWrongCode) {
 		t.Fatalf("wrong code accepted: %v", err)
 	}
 	must(t, st.Deliver(ctx, id))
@@ -165,4 +166,41 @@ func TestPickingRules(t *testing.T) {
 	}
 	must(t, st.SetPicked(ctx, oc.OrderID, "b", 0)) // missing
 	must(t, st.CompletePicking(ctx, oc.OrderID))
+}
+
+func TestCashOnDeliveryNeedsTheCashAndTheCode(t *testing.T) {
+	st, pool := newStore(t)
+	ctx := context.Background()
+	var oc domain.OrderConfirmed
+	oc.OrderID, oc.UserID, oc.StoreID = uuid.NewString(), uuid.NewString(), "blr-hsr"
+	oc.Store.Name, oc.Store.Lat, oc.Store.Lng = "HSR", 12.9116, 77.6474
+	oc.Address.Label, oc.Address.Line, oc.Address.Lat, oc.Address.Lng = "Home", "x", 12.9105, 77.646
+	oc.Address.House, oc.Address.Landmark = "Flat 4B", "Opposite the park"
+	oc.PaymentMethod, oc.TotalPaise, oc.PlacedAt = "cod", 30000, time.Now().Add(-3*time.Minute)
+	oc.Instructions = []string{"no_bell"}
+	oc.Items = []domain.Item{{ProductID: "db-paneer", Name: "Paneer", Qty: 2, UnitPricePaise: 9000}}
+	must(t, pgx.BeginFunc(ctx, st.DB, func(tx pgx.Tx) error { return st.CreateTask(ctx, tx, oc) }))
+	must(t, st.StartPicking(ctx, oc.OrderID))
+	must(t, st.SetPicked(ctx, oc.OrderID, "db-paneer", 1)) // one packet missing
+	must(t, st.CompletePicking(ctx, oc.OrderID))
+	must(t, st.Pack(ctx, oc.OrderID))
+	task, err := st.Task(ctx, oc.OrderID)
+	if err != nil || task.CashToCollect != 21000 || task.AddressHouse != "Flat 4B" || time.Since(task.PlacedAt) < 3*time.Minute {
+		t.Fatalf("task %+v, %v", task, err)
+	}
+	if _, _, err := st.AssignWaiting(ctx); err != nil {
+		t.Fatal(err)
+	}
+	must(t, st.StartDelivery(ctx, oc.OrderID, 30))
+	var code string
+	must(t, pool.QueryRow(ctx, `SELECT delivery_code FROM deliveries WHERE order_id = $1`, oc.OrderID).Scan(&code))
+	if err := st.DeliverWithCode(ctx, oc.OrderID, code, false); !errors.Is(err, domain.ErrCollectCash) {
+		t.Fatalf("handed over without the cash: %v", err)
+	}
+	must(t, st.DeliverWithCode(ctx, oc.OrderID, code, true))
+	var collected int64
+	must(t, pool.QueryRow(ctx, `SELECT cash_collected_paise FROM deliveries WHERE order_id = $1`, oc.OrderID).Scan(&collected))
+	if collected != 21000 {
+		t.Fatalf("collected %d, want 21000", collected)
+	}
 }

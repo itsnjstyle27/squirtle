@@ -42,18 +42,23 @@ func emit(ctx context.Context, tx pgx.Tx, orderID, eventType string, payload any
 func (s *Store) CreateTask(ctx context.Context, tx pgx.Tx, oc domain.OrderConfirmed) error {
 	tag, err := tx.Exec(ctx, `
 		INSERT INTO pick_tasks (order_id, user_id, store_id, store_name, store_lat, store_lng, customer_name,
-		                        address_label, address_line, address_lat, address_lng, status, eta_minutes)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'QUEUED',$12)
+		                        address_label, address_line, address_lat, address_lng, status, eta_minutes,
+		                        placed_at, payment_method, total_paise, tip_paise, instructions, delivery_note,
+		                        address_house, address_floor, address_landmark, receiver_phone)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'QUEUED',$12,
+		        COALESCE($13, now()),$14,$15,$16,$17,$18,$19,$20,$21,$22)
 		ON CONFLICT (order_id) DO NOTHING`,
 		oc.OrderID, oc.UserID, oc.StoreID, oc.Store.Name, oc.Store.Lat, oc.Store.Lng, oc.CustomerName,
-		oc.Address.Label, oc.Address.Line, oc.Address.Lat, oc.Address.Lng, max(oc.ETAMinutes, 1))
+		oc.Address.Label, oc.Address.Line, oc.Address.Lat, oc.Address.Lng, max(oc.ETAMinutes, 1),
+		placedAt(oc.PlacedAt), method(oc.PaymentMethod), oc.TotalPaise, oc.TipPaise, nonNil(oc.Instructions), oc.DeliveryNote,
+		oc.Address.House, oc.Address.Floor, oc.Address.Landmark, oc.Address.ReceiverPhone)
 	if err != nil || tag.RowsAffected() == 0 {
 		return err
 	}
 	for _, it := range oc.Items {
 		if _, err := tx.Exec(ctx, `
-			INSERT INTO pick_items (order_id, product_id, name, unit, emoji, qty) VALUES ($1,$2,$3,$4,$5,$6)`,
-			oc.OrderID, it.ProductID, it.Name, it.Unit, it.Emoji, it.Qty); err != nil {
+			INSERT INTO pick_items (order_id, product_id, name, unit, emoji, qty, unit_price_paise) VALUES ($1,$2,$3,$4,$5,$6,$7)`,
+			oc.OrderID, it.ProductID, it.Name, it.Unit, it.Emoji, it.Qty, it.UnitPricePaise); err != nil {
 			return err
 		}
 	}
@@ -94,12 +99,16 @@ func (s *Store) CancelForOrder(ctx context.Context, tx pgx.Tx, orderID string) e
 }
 
 const taskCols = `t.order_id, t.store_id, t.store_name, t.store_lat, t.store_lng, t.customer_name,
-	t.address_label, t.address_line, t.address_lat, t.address_lng, t.status, t.eta_minutes, t.created_at, t.updated_at`
+	t.address_label, t.address_line, t.address_lat, t.address_lng, t.status, t.eta_minutes, t.created_at, t.updated_at,
+	COALESCE(t.placed_at, t.created_at), t.payment_method, t.total_paise, t.tip_paise, t.instructions, t.delivery_note,
+	t.address_house, t.address_floor, t.address_landmark, t.receiver_phone`
 
 func scanTask(row pgx.Row) (domain.Task, error) {
 	var t domain.Task
 	err := row.Scan(&t.OrderID, &t.StoreID, &t.StoreName, &t.StoreLat, &t.StoreLng, &t.CustomerName,
-		&t.AddressLabel, &t.AddressLine, &t.AddressLat, &t.AddressLng, &t.Status, &t.ETAMinutes, &t.CreatedAt, &t.UpdatedAt)
+		&t.AddressLabel, &t.AddressLine, &t.AddressLat, &t.AddressLng, &t.Status, &t.ETAMinutes, &t.CreatedAt, &t.UpdatedAt,
+		&t.PlacedAt, &t.PaymentMethod, &t.TotalPaise, &t.TipPaise, &t.Instructions, &t.DeliveryNote,
+		&t.AddressHouse, &t.AddressFloor, &t.AddressLandmark, &t.ReceiverPhone)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return t, domain.ErrNotFound
 	}
@@ -108,13 +117,13 @@ func scanTask(row pgx.Row) (domain.Task, error) {
 
 func (s *Store) items(ctx context.Context, q dbtx, orderID string) ([]domain.Item, error) {
 	rows, err := q.Query(ctx, `
-		SELECT product_id, name, unit, emoji, qty, picked_qty FROM pick_items WHERE order_id = $1 ORDER BY name`, orderID)
+		SELECT product_id, name, unit, emoji, qty, picked_qty, unit_price_paise FROM pick_items WHERE order_id = $1 ORDER BY name`, orderID)
 	if err != nil {
 		return nil, err
 	}
 	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (domain.Item, error) {
 		var it domain.Item
-		err := r.Scan(&it.ProductID, &it.Name, &it.Unit, &it.Emoji, &it.Qty, &it.PickedQty)
+		err := r.Scan(&it.ProductID, &it.Name, &it.Unit, &it.Emoji, &it.Qty, &it.PickedQty, &it.UnitPricePaise)
 		return it, err
 	})
 }
@@ -153,6 +162,7 @@ func (s *Store) Task(ctx context.Context, orderID string) (domain.Task, error) {
 	if t.Items, err = s.items(ctx, s.DB, orderID); err != nil {
 		return t, err
 	}
+	t.CashToCollect = domain.CashDue(t.PaymentMethod, t.TotalPaise, t.Items)
 	t.Delivery, err = s.delivery(ctx, s.DB, orderID)
 	return t, err
 }
@@ -177,6 +187,7 @@ func (s *Store) ActiveTasks(ctx context.Context, storeID string) ([]domain.Task,
 		if tasks[i].Items, err = s.items(ctx, s.DB, tasks[i].OrderID); err != nil {
 			return nil, err
 		}
+		tasks[i].CashToCollect = domain.CashDue(tasks[i].PaymentMethod, tasks[i].TotalPaise, tasks[i].Items)
 		if tasks[i].Delivery, err = s.delivery(ctx, s.DB, tasks[i].OrderID); err != nil {
 			return nil, err
 		}
@@ -452,7 +463,8 @@ func (s *Store) StartDelivery(ctx context.Context, orderID string, speedKmh floa
 
 // DeliverWithCode hands the order over when the code the customer reads out
 // matches. Deliveries created before codes existed have none and always match.
-func (s *Store) DeliverWithCode(ctx context.Context, orderID, code string) error {
+// For a cash on delivery order the rider must also confirm the cash.
+func (s *Store) DeliverWithCode(ctx context.Context, orderID, code string, cashCollected bool) error {
 	var want string
 	err := s.DB.QueryRow(ctx, `SELECT delivery_code FROM deliveries WHERE order_id = $1`, orderID).Scan(&want)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -464,7 +476,40 @@ func (s *Store) DeliverWithCode(ctx context.Context, orderID, code string) error
 	if want != "" && subtle.ConstantTimeCompare([]byte(want), []byte(strings.TrimSpace(code))) != 1 {
 		return domain.ErrWrongCode
 	}
+	t, err := s.Task(ctx, orderID)
+	if err != nil {
+		return err
+	}
+	if t.CashToCollect > 0 {
+		if !cashCollected {
+			return domain.ErrCollectCash
+		}
+		if _, err := s.DB.Exec(ctx, `UPDATE deliveries SET cash_collected_paise = $2 WHERE order_id = $1`, orderID, t.CashToCollect); err != nil {
+			return err
+		}
+	}
 	return s.Deliver(ctx, orderID)
+}
+
+func placedAt(t time.Time) *time.Time {
+	if t.IsZero() {
+		return nil
+	}
+	return &t
+}
+
+func method(m string) string {
+	if m == "cod" {
+		return m
+	}
+	return "online"
+}
+
+func nonNil(s []string) []string {
+	if s == nil {
+		return []string{}
+	}
+	return s
 }
 
 // DueTasks returns orders whose pick task has sat in status for at least wait.

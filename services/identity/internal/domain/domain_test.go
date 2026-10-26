@@ -61,6 +61,7 @@ func (m *memRepo) GetUser(context.Context, string) (User, error) { return User{}
 func (m *memRepo) UpdateName(context.Context, string, string) (User, error)    { return User{}, nil }
 func (m *memRepo) ListAddresses(context.Context, string) ([]Address, error)    { return nil, nil }
 func (m *memRepo) CreateAddress(_ context.Context, a Address) (Address, error) { return a, nil }
+func (m *memRepo) UpdateAddress(_ context.Context, a Address) (Address, error) { return a, nil }
 func (m *memRepo) DeleteAddress(context.Context, string, string) error         { return nil }
 func (m *memRepo) GetAddress(context.Context, string, string) (Address, error) {
 	return Address{}, ErrNotFound
@@ -153,5 +154,21 @@ func TestIssueTokenVerifiesWithPublicKey(t *testing.T) {
 	}
 	if keys := JWKS([]SigningKey{{KID: "k1", Private: priv}})["keys"]; len(keys) != 1 || keys[0].Crv != "Ed25519" || strings.Contains(keys[0].X, "=") {
 		t.Fatalf("bad JWKS: %+v", keys)
+	}
+}
+
+func TestValidateAddressDetails(t *testing.T) {
+	base := Address{Label: "Home", Line: "100 Feet Road, Indiranagar", Lat: 12.97, Lng: 77.64}
+	a := base
+	a.House, a.ReceiverPhone = "  Flat 4B, Lake View  ", "+91 98450-12345"
+	got, err := ValidateAddress(a)
+	if err != nil || got.House != "Flat 4B, Lake View" || got.ReceiverPhone != "9845012345" {
+		t.Fatalf("got %+v, %v", got, err)
+	}
+	bad := base
+	bad.ReceiverPhone = "12345"
+	var ve ValidationError
+	if _, err := ValidateAddress(bad); !errors.As(err, &ve) || ve.Field != "receiver_phone" {
+		t.Fatalf("want receiver_phone error, got %v", err)
 	}
 }

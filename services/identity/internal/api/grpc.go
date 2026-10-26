@@ -34,7 +34,10 @@ func (g *GRPC) GetAddress(ctx context.Context, req *identityv1.GetAddressRequest
 		return nil, status.Error(codes.Internal, err.Error())
 	}
 	return &identityv1.GetAddressResponse{
-		Address:  &identityv1.Address{Id: a.ID, Label: a.Label, Line: a.Line, Lat: a.Lat, Lng: a.Lng},
+		Address: &identityv1.Address{
+			Id: a.ID, Label: a.Label, Line: a.Line, Lat: a.Lat, Lng: a.Lng,
+			House: a.House, Floor: a.Floor, Landmark: a.Landmark, ReceiverName: a.ReceiverName, ReceiverPhone: a.ReceiverPhone,
+		},
 		UserName: u.Name,
 	}, nil
 }

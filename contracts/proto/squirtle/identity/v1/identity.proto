@@ -21,6 +21,12 @@ message Address {
   string line = 3;
   double lat = 4;
   double lng = 5;
+  // Door details for the rider; empty when not given.
+  string house = 6;
+  string floor = 7;
+  string landmark = 8;
+  string receiver_name = 9;
+  string receiver_phone = 10;
 }
 
 message GetAddressResponse {

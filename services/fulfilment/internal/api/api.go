@@ -129,12 +129,13 @@ func (h *HTTP) startDelivery(w http.ResponseWriter, r *http.Request) {
 
 func (h *HTTP) deliver(w http.ResponseWriter, r *http.Request) {
 	var in struct {
-		Code string `json:"code"`
+		Code          string `json:"code"`
+		CashCollected bool   `json:"cash_collected"`
 	}
 	if !httpx.DecodeJSON(w, r, &in) {
 		return
 	}
-	err := h.Store.DeliverWithCode(r.Context(), chi.URLParam(r, "orderID"), in.Code)
+	err := h.Store.DeliverWithCode(r.Context(), chi.URLParam(r, "orderID"), in.Code, in.CashCollected)
 	if err == nil && h.OnPacked != nil {
 		h.OnPacked() // a rider just became free
 	}
@@ -147,6 +148,8 @@ func (h *HTTP) fail(w http.ResponseWriter, r *http.Request, err error) {
 		problem.Write(w, r, problem.New(http.StatusNotFound, "not found"))
 	case errors.Is(err, domain.ErrWrongState):
 		problem.Write(w, r, problem.New(http.StatusConflict, err.Error()).WithType("wrong-state"))
+	case errors.Is(err, domain.ErrCollectCash):
+		problem.Write(w, r, problem.New(http.StatusUnprocessableEntity, err.Error()).WithType("collect-cash"))
 	case errors.Is(err, domain.ErrWrongCode):
 		problem.Write(w, r, problem.New(http.StatusUnprocessableEntity, err.Error()).WithType("wrong-delivery-code"))
 	case errors.Is(err, domain.ErrUnmarkedItems):

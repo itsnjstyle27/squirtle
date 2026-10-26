@@ -31,6 +31,8 @@ func (h *HTTP) Routes(r chi.Router) {
 	r.Get("/v1/categories", h.categories)
 	r.Get("/v1/products", h.products)
 	r.Get("/v1/products/{id}", h.product)
+	r.Get("/v1/products/{id}/similar", h.similar)
+	r.Get("/v1/search/suggest", h.suggest)
 }
 
 func (h *HTTP) categories(w http.ResponseWriter, r *http.Request) {
@@ -40,12 +42,15 @@ func (h *HTTP) categories(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Cache-Control", "public, max-age=60")
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{"categories": cats})
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"categories": cats, "sections": domain.Sections(cats)})
 }
 
 func (h *HTTP) products(w http.ResponseWriter, r *http.Request) {
 	qs := r.URL.Query()
-	q := domain.Query{Search: qs.Get("q"), Category: qs.Get("category")}
+	q := domain.Query{
+		Search: qs.Get("q"), Category: qs.Get("category"), Subcategory: qs.Get("subcategory"),
+		Bestseller: qs.Get("bestseller") == "true", Sort: domain.Sort(qs.Get("sort")),
+	}
 	if ids := qs.Get("ids"); ids != "" {
 		q.IDs = strings.Split(ids, ",")
 	}
@@ -68,6 +73,32 @@ func (h *HTTP) product(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, p)
+}
+
+func (h *HTTP) similar(w http.ResponseWriter, r *http.Request) {
+	list, err := h.Repo.Similar(r.Context(), chi.URLParam(r, "id"), 12)
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "public, max-age=60")
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"products": list})
+}
+
+// suggest powers search-as-you-type. An empty term returns trending searches.
+func (h *HTTP) suggest(w http.ResponseWriter, r *http.Request) {
+	term := domain.NormalizeTerm(r.URL.Query().Get("q"))
+	out := map[string]any{"suggestions": []domain.Suggestion{}, "trending": domain.Trending}
+	if term != "" {
+		list, err := h.Repo.Suggest(r.Context(), term, 6)
+		if err != nil {
+			h.fail(w, r, err)
+			return
+		}
+		out["suggestions"] = list
+	}
+	w.Header().Set("Cache-Control", "public, max-age=30")
+	httpx.WriteJSON(w, http.StatusOK, out)
 }
 
 func (h *HTTP) fail(w http.ResponseWriter, r *http.Request, err error) {
@@ -99,7 +130,7 @@ func (g *GRPC) GetProducts(ctx context.Context, req *catalogv1.GetProductsReques
 	for _, p := range list {
 		out = append(out, &catalogv1.Product{
 			Id: p.ID, Name: p.Name, Unit: p.Unit, PricePaise: p.PricePaise, MrpPaise: p.MRPPaise,
-			Emoji: p.Emoji, CategoryId: p.CategoryID, Active: p.Active,
+			Emoji: p.Emoji, CategoryId: p.CategoryID, Active: p.Active, MaxPerOrder: int32(p.MaxPerOrder), //nolint:gosec // 1-20 by CHECK
 		})
 	}
 	return &catalogv1.GetProductsResponse{Products: out}, nil

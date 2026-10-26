@@ -40,6 +40,7 @@ var Table = []Route{
 
 	{Prefix: "/v1/categories", Upstream: "catalog", Policy: Public},
 	{Prefix: "/v1/products", Upstream: "catalog", Policy: Public},
+	{Prefix: "/v1/search", Upstream: "catalog", Policy: Public},
 
 	{Prefix: "/v1/serviceability", Upstream: "inventory", Policy: Public},
 	{Prefix: "/v1/stores", Upstream: "inventory", Policy: Public},
@@ -50,6 +51,7 @@ var Table = []Route{
 	{Prefix: "/v1/cart", Upstream: "cart", Policy: Customer},
 
 	{Prefix: "/v1/orders", Upstream: "order", Policy: Customer},
+	{Prefix: "/v1/checkout", Upstream: "order", Policy: Customer},
 	{Prefix: "/v1/ops/orders", Upstream: "order", Policy: Staff},
 	{Prefix: "/v1/ops/sagas", Upstream: "order", Policy: Staff},
 

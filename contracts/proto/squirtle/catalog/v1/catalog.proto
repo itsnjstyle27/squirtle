@@ -22,6 +22,8 @@ message Product {
   string emoji = 6;
   string category_id = 7;
   bool active = 8;
+  // Most units of this product one order may contain.
+  int32 max_per_order = 9;
 }
 
 message GetProductsResponse {

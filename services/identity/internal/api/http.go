@@ -39,6 +39,7 @@ func (h *HTTP) Routes(r chi.Router) {
 		r.Get("/v1/me/addresses", h.listAddresses)
 		r.With(idempotency.Middleware(idempotency.Options{Store: h.Idem, Logger: h.Log})).
 			Post("/v1/me/addresses", h.createAddress)
+		r.Put("/v1/me/addresses/{id}", h.updateAddress)
 		r.Delete("/v1/me/addresses/{id}", h.deleteAddress)
 	})
 }
@@ -127,24 +128,50 @@ func (h *HTTP) listAddresses(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *HTTP) createAddress(w http.ResponseWriter, r *http.Request) {
-	var in struct {
-		Label string  `json:"label"`
-		Line  string  `json:"line"`
-		Lat   float64 `json:"lat"`
-		Lng   float64 `json:"lng"`
-	}
+	var in addressInput
 	if !httpx.DecodeJSON(w, r, &in) {
 		return
 	}
-	a, err := h.Svc.AddAddress(r.Context(), domain.Address{
-		UserID: httpx.UserFrom(r.Context()).ID, Label: in.Label, Line: in.Line, Lat: in.Lat, Lng: in.Lng,
-	})
+	a, err := h.Svc.AddAddress(r.Context(), in.toDomain(httpx.UserFrom(r.Context()).ID, ""))
 	if err != nil {
 		h.fail(w, r, err)
 		return
 	}
 	w.Header().Set("Location", "/v1/me/addresses/"+a.ID)
 	httpx.WriteJSON(w, http.StatusCreated, a)
+}
+
+// addressInput is the body of POST and PUT /v1/me/addresses.
+type addressInput struct {
+	Label         string  `json:"label"`
+	Line          string  `json:"line"`
+	Lat           float64 `json:"lat"`
+	Lng           float64 `json:"lng"`
+	House         string  `json:"house"`
+	Floor         string  `json:"floor"`
+	Landmark      string  `json:"landmark"`
+	ReceiverName  string  `json:"receiver_name"`
+	ReceiverPhone string  `json:"receiver_phone"`
+}
+
+func (in addressInput) toDomain(userID, id string) domain.Address {
+	return domain.Address{
+		ID: id, UserID: userID, Label: in.Label, Line: in.Line, Lat: in.Lat, Lng: in.Lng,
+		House: in.House, Floor: in.Floor, Landmark: in.Landmark, ReceiverName: in.ReceiverName, ReceiverPhone: in.ReceiverPhone,
+	}
+}
+
+func (h *HTTP) updateAddress(w http.ResponseWriter, r *http.Request) {
+	var in addressInput
+	if !httpx.DecodeJSON(w, r, &in) {
+		return
+	}
+	a, err := h.Svc.UpdateAddress(r.Context(), in.toDomain(httpx.UserFrom(r.Context()).ID, chi.URLParam(r, "id")))
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, a)
 }
 
 func (h *HTTP) deleteAddress(w http.ResponseWriter, r *http.Request) {

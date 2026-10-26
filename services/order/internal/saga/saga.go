@@ -225,7 +225,7 @@ func (s *Saga) perform(ctx context.Context, t store.Task, p payload) (outcome, e
 		return outcome{cancel: res}, err
 
 	case TaskConfirmHold:
-		if o.Status != domain.Paid {
+		if !readyForStore(&o) {
 			return outcome{skipped: true}, nil
 		}
 		_, err := s.Inventory.ConfirmHold(ctx, &inventoryv1.ConfirmHoldRequest{OrderId: o.ID})
@@ -283,6 +283,10 @@ func (s *Saga) apply(ctx context.Context, tx pgx.Tx, o *domain.Order, t store.Ta
 			if err := s.Store.Transition(ctx, tx, o, domain.StockReserved, domain.ReasonStockReserved); err != nil {
 				return err
 			}
+			if o.COD() {
+				// Cash on delivery: nothing to pay now, hand the order to the store.
+				return s.enqueue(ctx, tx, o, TaskConfirmHold, "", payload{})
+			}
 			return s.enqueue(ctx, tx, o, TaskCreateIntent, "", payload{})
 		default:
 			return s.Store.Transition(ctx, tx, o, domain.Cancelled, domain.ReasonOutOfStock)
@@ -313,7 +317,7 @@ func (s *Saga) apply(ctx context.Context, tx pgx.Tx, o *domain.Order, t store.Ta
 		return nil // paid while still pending: PaymentSucceeded will move it on
 
 	case TaskConfirmHold:
-		if o.Status != domain.Paid {
+		if !readyForStore(o) {
 			return nil
 		}
 		if !out.confirmed {
@@ -333,11 +337,17 @@ func (s *Saga) apply(ctx context.Context, tx pgx.Tx, o *domain.Order, t store.Ta
 func (s *Saga) emitConfirmed(ctx context.Context, tx pgx.Tx, o *domain.Order) error {
 	items := make([]domain.ConfirmedLine, len(o.Items))
 	for i, l := range o.Items {
-		items[i] = domain.ConfirmedLine{ProductID: l.ProductID, Name: l.Name, Unit: l.Unit, Emoji: l.Emoji, Qty: l.Qty}
+		items[i] = domain.ConfirmedLine{ProductID: l.ProductID, Name: l.Name, Unit: l.Unit, Emoji: l.Emoji, Qty: l.Qty, UnitPricePaise: l.UnitPricePaise}
+	}
+	instr := o.Instructions
+	if instr == nil {
+		instr = []string{}
 	}
 	return store.Emit(ctx, tx, o.ID, "OrderConfirmed", domain.OrderConfirmed{
 		OrderID: o.ID, UserID: o.UserID, StoreID: o.Store.ID, Store: o.Store, CustomerName: o.CustomerName,
 		Address: o.Address, Items: items, ETAMinutes: o.ETAMinutes,
+		PlacedAt: o.CreatedAt, PaymentMethod: o.PaymentMethod, TotalPaise: o.TotalPaise, TipPaise: o.TipPaise,
+		Instructions: instr, DeliveryNote: o.DeliveryNote,
 	})
 }
 
@@ -348,10 +358,20 @@ func (s *Saga) enqueue(ctx context.Context, tx pgx.Tx, o *domain.Order, kind, de
 
 // refund asks payment to return amount (capped at what is still
 // refundable). dedupe makes it exactly-once per purpose: "full", "stockout".
+// readyForStore reports whether an order may be handed to the store: paid
+// online, or cash on delivery with its stock reserved.
+func readyForStore(o *domain.Order) bool {
+	return o.Status == domain.Paid || (o.COD() && o.Status == domain.StockReserved)
+}
+
 func (s *Saga) refund(ctx context.Context, tx pgx.Tx, o *domain.Order, dedupe string, amount int64, reason string) error {
 	amount = min(amount, o.RefundableRemaining())
 	if amount <= 0 {
 		return nil
+	}
+	if o.COD() {
+		// No money was taken: the rider simply collects less.
+		return s.Store.AddRefundRequest(ctx, tx, o, amount)
 	}
 	inserted, err := s.Store.Enqueue(ctx, tx, o.ID, TaskRefund, dedupe, payload{
 		RefundID: o.ID + ":" + dedupe, Amount: amount, Reason: reason,
@@ -368,6 +388,86 @@ func (s *Saga) refundRemaining(ctx context.Context, tx pgx.Tx, o *domain.Order, 
 
 // ErrNotCancellable is returned when the order is past the point of no return.
 var ErrNotCancellable = errors.New("order can no longer be cancelled")
+
+// Reasons a problem report is refused.
+var (
+	ErrIssueNotDelivered = errors.New("problems can be reported once the order is delivered")
+	ErrIssueWindow       = errors.New("problems must be reported within 48 hours of delivery")
+	ErrIssueCOD          = errors.New("cash orders cannot be refunded online; please contact support")
+	ErrIssueDuplicate    = errors.New("this item was already reported")
+	ErrIssueInvalid      = errors.New("pick an item from this order and a quantity you received")
+)
+
+// IssueItem is one product in a problem report.
+type IssueItem struct {
+	ProductID string `json:"product_id"`
+	Qty       int    `json:"qty"`
+}
+
+// ReportIssue records problems with a delivered order and refunds each
+// affected item to the original payment, through the same refund task as
+// every other refund (idempotent per product: "<order>:issue-<product>").
+func (s *Saga) ReportIssue(ctx context.Context, orderID, userID, kind, note string, items []IssueItem) error {
+	if _, ok := domain.IssueKinds[kind]; !ok || len(items) == 0 || len(note) > 280 {
+		return ErrIssueInvalid
+	}
+	err := pgx.BeginFunc(ctx, s.Store.DB, func(tx pgx.Tx) error {
+		o, err := s.Store.Lock(ctx, tx, orderID)
+		if err != nil {
+			return err
+		}
+		if o.UserID != userID {
+			return store.ErrNotFound
+		}
+		if o.Status != domain.Delivered {
+			return ErrIssueNotDelivered
+		}
+		if o.COD() {
+			return ErrIssueCOD
+		}
+		at, err := s.Store.DeliveredAt(ctx, tx, o.ID)
+		if err != nil {
+			return err
+		}
+		if time.Since(at) > domain.IssueWindow {
+			return ErrIssueWindow
+		}
+		for _, it := range items {
+			var line *domain.Line
+			for i := range o.Items {
+				if o.Items[i].ProductID == it.ProductID {
+					line = &o.Items[i]
+				}
+			}
+			received := 0
+			if line != nil {
+				received = line.Qty
+				if line.PickedQty != nil {
+					received = *line.PickedQty
+				}
+			}
+			if line == nil || it.Qty < 1 || it.Qty > received {
+				return ErrIssueInvalid
+			}
+			amount := min(int64(it.Qty)*line.UnitPricePaise, o.RefundableRemaining())
+			added, err := s.Store.AddIssue(ctx, tx, o.ID, domain.Issue{ProductID: it.ProductID, Qty: it.Qty, Kind: kind, Note: note, RefundPaise: amount})
+			if err != nil {
+				return err
+			}
+			if !added {
+				return ErrIssueDuplicate
+			}
+			if err := s.refund(ctx, tx, &o, "issue-"+it.ProductID, amount, domain.ReasonIssueReported); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err == nil {
+		s.Notify()
+	}
+	return err
+}
 
 // Cancel handles a customer's cancellation: close the order now, then queue
 // the compensations its current state needs.

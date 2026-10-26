@@ -88,7 +88,11 @@ func (h *HTTP) clear(w http.ResponseWriter, r *http.Request) {
 
 func (h *HTTP) fail(w http.ResponseWriter, r *http.Request, err error) {
 	var short domain.InsufficientStock
+	var over domain.OverLimit
 	switch {
+	case errors.As(err, &over):
+		problem.Write(w, r, problem.New(http.StatusConflict, over.Error()).
+			WithType("max-per-order").With("max_per_order", over.Limit))
 	case errors.As(err, &short):
 		problem.Write(w, r, problem.New(http.StatusConflict, "not enough stock for that quantity").
 			WithType("insufficient-stock").With("available", short.Available))
@@ -118,7 +122,7 @@ func (c CatalogAdapter) Products(ctx context.Context, ids []string) (map[string]
 	for _, p := range resp.GetProducts() {
 		out[p.GetId()] = domain.Product{
 			ID: p.GetId(), Name: p.GetName(), Unit: p.GetUnit(), Emoji: p.GetEmoji(),
-			PricePaise: p.GetPricePaise(), MRPPaise: p.GetMrpPaise(), Active: p.GetActive(),
+			PricePaise: p.GetPricePaise(), MRPPaise: p.GetMrpPaise(), Active: p.GetActive(), MaxPerOrder: int(p.GetMaxPerOrder()),
 		}
 	}
 	return out, nil

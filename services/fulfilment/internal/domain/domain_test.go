@@ -58,3 +58,14 @@ func TestEventContracts(t *testing.T) {
 	contracttest.ValidateEvent(t, "RiderLocationUpdated", 1, RiderLocationUpdated{OrderID: order, RiderID: "rider-hsr-1", Lat: 12.91, Lng: 77.64, Progress: 0.4, ETASeconds: 50})
 	contracttest.ValidateEvent(t, "OrderDelivered", 1, OrderDelivered{OrderID: order, StoreID: "blr-hsr", RiderID: "rider-hsr-1", DeliveredAt: time.Now().UTC()})
 }
+
+func TestCashDue(t *testing.T) {
+	one := 1
+	items := []Item{{Qty: 2, PickedQty: &one, UnitPricePaise: 9000}, {Qty: 1, UnitPricePaise: 5000}}
+	if got := CashDue("cod", 30000, items); got != 21000 {
+		t.Fatalf("cod: %d", got)
+	}
+	if got := CashDue("online", 30000, items); got != 0 {
+		t.Fatalf("online: %d", got)
+	}
+}

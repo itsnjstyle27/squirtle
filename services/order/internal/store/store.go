@@ -39,21 +39,43 @@ const orderCols = `id, user_id, customer_name, store_id, store_name, store_lat, 
 	address_label, address_line, address_lat, address_lng, status,
 	subtotal_paise, delivery_fee_paise, total_paise, refunded_paise, refund_requested_paise,
 	payment_intent_id, payment_due_at, eta_minutes, rider_id, rider_name, rider_phone, delivery_code,
-	cancel_reason, trace_id, created_at, updated_at`
+	cancel_reason, trace_id, created_at, updated_at,
+	mrp_total_paise, handling_fee_paise, small_cart_fee_paise, late_night_fee_paise, coupon_code,
+	coupon_discount_paise, tip_paise, payment_method, instructions, delivery_note,
+	address_house, address_floor, address_landmark, receiver_name, receiver_phone,
+	rating, rider_rating, rating_comment, rated_at, item_discount_paise`
 
 func scanOrder(row pgx.Row) (domain.Order, error) {
 	var o domain.Order
 	var riderID, riderName, riderPhone *string
+	var rating, riderRating *int
+	var ratingComment string
+	var ratedAt *time.Time
 	err := row.Scan(&o.ID, &o.UserID, &o.CustomerName, &o.Store.ID, &o.Store.Name, &o.Store.Lat, &o.Store.Lng,
 		&o.Address.Label, &o.Address.Line, &o.Address.Lat, &o.Address.Lng, &o.Status,
 		&o.SubtotalPaise, &o.DeliveryFeePaise, &o.TotalPaise, &o.RefundedPaise, &o.RefundRequestedPaise,
 		&o.PaymentIntentID, &o.PaymentDueAt, &o.ETAMinutes, &riderID, &riderName, &riderPhone, &o.DeliveryCode,
-		&o.CancelReason, &o.TraceID, &o.CreatedAt, &o.UpdatedAt)
+		&o.CancelReason, &o.TraceID, &o.CreatedAt, &o.UpdatedAt,
+		&o.MRPTotalPaise, &o.HandlingFeePaise, &o.SmallCartFeePaise, &o.LateNightFeePaise, &o.CouponCode,
+		&o.CouponDiscountPaise, &o.TipPaise, &o.PaymentMethod, &o.Instructions, &o.DeliveryNote,
+		&o.Address.House, &o.Address.Floor, &o.Address.Landmark, &o.Address.ReceiverName, &o.Address.ReceiverPhone,
+		&rating, &riderRating, &ratingComment, &ratedAt, &o.ItemDiscountPaise)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return o, ErrNotFound
 	}
 	if riderID != nil {
 		o.Rider = &domain.Rider{ID: *riderID, Name: deref(riderName), Phone: deref(riderPhone)}
+	}
+	if rating != nil && ratedAt != nil {
+		o.Rating = &domain.Rating{Stars: *rating, RiderStars: riderRating, Comment: ratingComment, At: *ratedAt}
+	}
+	if o.Instructions == nil {
+		o.Instructions = []string{}
+	}
+	// Cash on delivery: the rider collects the total less anything waived
+	// (missing items, cancellation).
+	if o.COD() && o.Status != domain.Cancelled && o.Status != domain.PaymentFailed {
+		o.AmountToCollectPaise = max(o.TotalPaise-o.RefundRequestedPaise, 0)
 	}
 	return o, err
 }
@@ -72,15 +94,25 @@ func (s *Store) Insert(ctx context.Context, tx pgx.Tx, o *domain.Order, idemKey 
 	if idemKey != "" {
 		key = &idemKey
 	}
+	if o.PaymentMethod == "" {
+		o.PaymentMethod = domain.PayOnline
+	}
 	tag, err := tx.Exec(ctx, `
 		INSERT INTO orders (id, user_id, customer_name, store_id, store_name, store_lat, store_lng,
 		                    address_label, address_line, address_lat, address_lng, status,
-		                    subtotal_paise, delivery_fee_paise, total_paise, eta_minutes, idempotency_key, trace_id)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)
+		                    subtotal_paise, delivery_fee_paise, total_paise, eta_minutes, idempotency_key, trace_id,
+		                    mrp_total_paise, handling_fee_paise, small_cart_fee_paise, late_night_fee_paise,
+		                    coupon_code, coupon_discount_paise, tip_paise, payment_method, instructions, delivery_note,
+		                    address_house, address_floor, address_landmark, receiver_name, receiver_phone, item_discount_paise)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,
+		        $19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32,$33,$34)
 		ON CONFLICT ON CONSTRAINT orders_idempotency_unique DO NOTHING`,
 		o.ID, o.UserID, o.CustomerName, o.Store.ID, o.Store.Name, o.Store.Lat, o.Store.Lng,
 		o.Address.Label, o.Address.Line, o.Address.Lat, o.Address.Lng, o.Status,
-		o.SubtotalPaise, o.DeliveryFeePaise, o.TotalPaise, o.ETAMinutes, key, o.TraceID)
+		o.SubtotalPaise, o.DeliveryFeePaise, o.TotalPaise, o.ETAMinutes, key, o.TraceID,
+		o.MRPTotalPaise, o.HandlingFeePaise, o.SmallCartFeePaise, o.LateNightFeePaise,
+		o.CouponCode, o.CouponDiscountPaise, o.TipPaise, o.PaymentMethod, nonNil(o.Instructions), o.DeliveryNote,
+		o.Address.House, o.Address.Floor, o.Address.Landmark, o.Address.ReceiverName, o.Address.ReceiverPhone, o.ItemDiscountPaise)
 	if err != nil {
 		return false, fmt.Errorf("insert order: %w", err)
 	}
@@ -187,7 +219,78 @@ func (s *Store) loadDetails(ctx context.Context, q DBTX, o *domain.Order) error 
 		err := r.Scan(&h.From, &h.To, &h.Reason, &h.At)
 		return h, err
 	})
+	if err != nil {
+		return err
+	}
+	rows, err = q.Query(ctx, `
+		SELECT product_id, qty, kind, note, refund_paise, created_at FROM order_issues WHERE order_id = $1 ORDER BY id`, o.ID)
+	if err != nil {
+		return err
+	}
+	o.Issues, err = pgx.CollectRows(rows, func(r pgx.CollectableRow) (domain.Issue, error) {
+		var is domain.Issue
+		err := r.Scan(&is.ProductID, &is.Qty, &is.Kind, &is.Note, &is.RefundPaise, &is.At)
+		return is, err
+	})
 	return err
+}
+
+func nonNil(s []string) []string {
+	if s == nil {
+		return []string{}
+	}
+	return s
+}
+
+// CountLiveOrders counts a user's orders that went through or are going
+// through (not cancelled or failed). Zero means the next order is their first.
+func (s *Store) CountLiveOrders(ctx context.Context, userID string) (int, error) {
+	var n int
+	err := s.DB.QueryRow(ctx, `
+		SELECT count(*) FROM orders WHERE user_id = $1 AND status NOT IN ('CANCELLED', 'PAYMENT_FAILED')`, userID).Scan(&n)
+	return n, err
+}
+
+// ErrNotRatable is returned when the order is not delivered or already rated.
+var ErrNotRatable = errors.New("only a delivered order can be rated, once")
+
+// Rate records the customer's rating of a delivered order.
+func (s *Store) Rate(ctx context.Context, orderID, userID string, r domain.Rating) error {
+	tag, err := s.DB.Exec(ctx, `
+		UPDATE orders SET rating = $3, rider_rating = $4, rating_comment = $5, rated_at = now()
+		WHERE id = $1 AND user_id = $2 AND status = 'DELIVERED' AND rated_at IS NULL`,
+		orderID, userID, r.Stars, r.RiderStars, r.Comment)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 1 {
+		return nil
+	}
+	var owner string
+	if err := s.DB.QueryRow(ctx, `SELECT user_id FROM orders WHERE id = $1`, orderID).Scan(&owner); errors.Is(err, pgx.ErrNoRows) || owner != userID {
+		return ErrNotFound
+	}
+	return ErrNotRatable
+}
+
+// DeliveredAt returns when the order was delivered (zero if it was not).
+func (s *Store) DeliveredAt(ctx context.Context, q DBTX, orderID string) (time.Time, error) {
+	var at time.Time
+	err := q.QueryRow(ctx, `
+		SELECT at FROM order_status_history WHERE order_id = $1 AND to_status = 'DELIVERED' ORDER BY id LIMIT 1`, orderID).Scan(&at)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return time.Time{}, nil
+	}
+	return at, err
+}
+
+// AddIssue stores one reported problem. It returns false if that product
+// was already reported for this order.
+func (s *Store) AddIssue(ctx context.Context, tx pgx.Tx, orderID string, is domain.Issue) (bool, error) {
+	tag, err := tx.Exec(ctx, `
+		INSERT INTO order_issues (order_id, product_id, qty, kind, note, refund_paise) VALUES ($1, $2, $3, $4, $5, $6)
+		ON CONFLICT (order_id, product_id) DO NOTHING`, orderID, is.ProductID, is.Qty, is.Kind, is.Note, is.RefundPaise)
+	return tag.RowsAffected() == 1, err
 }
 
 // ListForUser returns a user's orders, newest first (no history).

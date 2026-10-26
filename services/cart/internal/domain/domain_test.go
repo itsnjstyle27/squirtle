@@ -53,7 +53,7 @@ func newSvc() *Service {
 		Repo: memRepo{},
 		Catalog: fakeCatalog{
 			"milk":  {ID: "milk", Name: "Milk", PricePaise: 2700, MRPPaise: 2700, Active: true},
-			"bread": {ID: "bread", Name: "Bread", PricePaise: 4500, MRPPaise: 5000, Active: true},
+			"bread": {ID: "bread", Name: "Bread", PricePaise: 4500, MRPPaise: 5000, Active: true, MaxPerOrder: 4},
 			"gone":  {ID: "gone", Name: "Old", PricePaise: 100, MRPPaise: 100, Active: false},
 		},
 		Inventory: fakeInventory{"milk": 3, "bread": 10, "gone": 5},
@@ -99,5 +99,16 @@ func TestRejectsBadInput(t *testing.T) {
 	}
 	if _, err := s.SetQty(ctx, "u", "st", "nope", 1); !errors.Is(err, ErrUnknownProduct) {
 		t.Fatalf("unknown product: %v", err)
+	}
+}
+
+func TestPerProductLimit(t *testing.T) {
+	s := newSvc()
+	if _, err := s.SetQty(context.Background(), "u", "s", "bread", 4); err != nil {
+		t.Fatal(err)
+	}
+	var over OverLimit
+	if _, err := s.SetQty(context.Background(), "u", "s", "bread", 5); !errors.As(err, &over) || over.Limit != 4 {
+		t.Fatalf("want OverLimit(4), got %v", err)
 	}
 }
