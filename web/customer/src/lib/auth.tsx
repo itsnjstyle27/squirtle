@@ -25,6 +25,8 @@ type AuthContextValue = {
   requestCode: (email: string) => Promise<{ devCode?: string }>;
   verify: (email: string, code: string) => Promise<User>;
   logout: () => void;
+  /** Replaces the signed-in user's profile (after PATCH /v1/me). */
+  updateUser: (user: User) => void;
   loginOpen: boolean;
   openLogin: (onSuccess?: () => void) => void;
   closeLogin: (success?: boolean) => void;
@@ -61,6 +63,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const logout = useCallback(() => sessionStore.set(null), []);
 
+  const updateUser = useCallback((next: User) => {
+    const s = sessionStore.get();
+    if (s) sessionStore.set({ ...s, user: next });
+  }, []);
+
   const openLogin = useCallback((onSuccess?: () => void) => {
     setAfterLogin(() => onSuccess ?? null);
     setLoginOpen(true);
@@ -76,8 +83,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   );
 
   const value = useMemo(
-    () => ({ user, requestCode, verify, logout, loginOpen, openLogin, closeLogin }),
-    [user, requestCode, verify, logout, loginOpen, openLogin, closeLogin],
+    () => ({ user, requestCode, verify, logout, updateUser, loginOpen, openLogin, closeLogin }),
+    [user, requestCode, verify, logout, updateUser, loginOpen, openLogin, closeLogin],
   );
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }

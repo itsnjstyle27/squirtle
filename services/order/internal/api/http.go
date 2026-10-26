@@ -157,8 +157,12 @@ func offers(priced []domain.PricedLine, firstOrder bool, at time.Time) []offer {
 	for _, c := range domain.Coupons {
 		b, err := domain.Quote(domain.QuoteInput{Lines: priced, CouponCode: c.Code, At: at, FirstOrder: firstOrder}, domain.DefaultFees)
 		o := offer{Coupon: c, Applicable: err == nil, SavingPaise: b.CouponDiscountPaise}
-		if err != nil {
+		switch {
+		case err != nil:
 			o.Reason = couponReason(err)
+		case b.CouponDiscountPaise == 0:
+			// Valid but pointless, e.g. free delivery on an order that already ships free.
+			o.Applicable, o.Reason = false, "this order already gets that benefit"
 		}
 		out = append(out, o)
 	}

@@ -17,6 +17,7 @@ export type CartLine = {
   mrp_paise: number;
   qty: number;
   available: number;
+  max_per_order: number;
   line_total_paise: number;
 };
 
@@ -47,7 +48,7 @@ function recompute(cart: Cart): Cart {
   };
 }
 
-export type CartProduct = Pick<Product, "id" | "name" | "unit" | "emoji" | "price_paise" | "mrp_paise">;
+export type CartProduct = Pick<Product, "id" | "name" | "unit" | "emoji" | "price_paise" | "mrp_paise"> & { max_per_order?: number };
 
 type CartContextValue = {
   cart: Cart | null;
@@ -98,6 +99,7 @@ export function CartProvider({ children }: { children: ReactNode }) {
               mrp_paise: product.mrp_paise,
               qty,
               available: qty,
+              max_per_order: product.max_per_order ?? 20,
               line_total_paise: qty * product.price_paise,
             },
           ];
@@ -106,7 +108,9 @@ export function CartProvider({ children }: { children: ReactNode }) {
     },
     onError: (err, vars, ctx) => {
       qc.setQueryData(key, ctx?.previous);
-      if (err instanceof ApiError && err.kind === "insufficient-stock") {
+      if (err instanceof ApiError && err.kind === "max-per-order") {
+        toast.info(`You can add at most ${err.problem.max_per_order} of ${vars.product.name} per order`);
+      } else if (err instanceof ApiError && err.kind === "insufficient-stock") {
         const avail = Number(err.problem.available ?? 0);
         toast.warning(avail > 0 ? `Only ${avail} left of ${vars.product.name}` : `${vars.product.name} just sold out`);
         qc.invalidateQueries({ queryKey: ["stock", storeId] });

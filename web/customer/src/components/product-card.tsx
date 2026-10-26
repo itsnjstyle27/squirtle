@@ -1,9 +1,11 @@
 "use client";
 
 import { Minus, Plus, Zap } from "lucide-react";
+import Link from "next/link";
+import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
-import { useCart } from "@/lib/cart";
+import { useCart, type CartProduct } from "@/lib/cart";
 import { discountPercent, rupees, tileVars } from "@/lib/format";
 import type { Product } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -32,9 +34,11 @@ export function ProductCard({ product, available, eta, className }: Props) {
       )}
       aria-label={product.name}
     >
-      <div
+      <Link
+        href={`/product/${product.id}`}
         className="tile relative flex aspect-square items-center justify-center rounded-xl text-5xl transition-transform duration-300 group-hover:scale-[1.02] sm:text-6xl"
         style={tileVars(product.category_id)}
+        aria-label={`View ${product.name}`}
       >
         <span aria-hidden="true">{product.emoji}</span>
         {off > 0 && (
@@ -43,6 +47,9 @@ export function ProductCard({ product, available, eta, className }: Props) {
             <br />
             OFF
           </span>
+        )}
+        {product.bestseller && !soldOut && (
+          <span className="absolute top-2 right-2 rounded-full bg-background/90 px-1.5 py-0.5 text-[10px] font-bold text-foreground shadow-sm">Bestseller</span>
         )}
         {soldOut && (
           <span className="absolute inset-x-2 bottom-2 rounded-md bg-foreground/80 py-1 text-center text-xs font-semibold text-background">
@@ -54,7 +61,7 @@ export function ProductCard({ product, available, eta, className }: Props) {
             Only {available} left
           </span>
         )}
-      </div>
+      </Link>
 
       {eta !== undefined && (
         <span className="mt-2 inline-flex w-fit items-center gap-0.5 rounded bg-muted px-1.5 py-0.5 text-[10px] font-bold tracking-wide text-muted-foreground uppercase">
@@ -62,7 +69,9 @@ export function ProductCard({ product, available, eta, className }: Props) {
           {eta} mins
         </span>
       )}
-      <h3 className="mt-1.5 line-clamp-2 min-h-10 text-sm leading-5 font-semibold">{product.name}</h3>
+      <Link href={`/product/${product.id}`} className="mt-1.5 line-clamp-2 min-h-10 text-sm leading-5 font-semibold hover:underline">
+        <h3>{product.name}</h3>
+      </Link>
       <p className="text-xs text-muted-foreground">
         {product.unit} · {product.brand}
       </p>
@@ -78,20 +87,23 @@ export function ProductCard({ product, available, eta, className }: Props) {
   );
 }
 
-export function AddToCart({ product, available }: { product: Product; available?: number }) {
+/** ADD button that becomes a stepper. Respects live stock and the per-order limit. */
+export function AddToCart({ product, available, size = "sm" }: { product: CartProduct; available?: number; size?: "sm" | "lg" }) {
   const { qtyOf, setQty } = useCart();
   const qty = qtyOf(product.id);
   const disabled = available === undefined || available === 0;
-  const atMax = available !== undefined && qty >= available;
+  const limit = Math.min(available ?? 0, product.max_per_order ?? 20);
+  const atMax = available !== undefined && qty >= limit;
+  const big = size === "lg";
 
   if (qty === 0) {
     return (
       <Button
         variant="outline"
-        size="sm"
+        size={big ? "lg" : "sm"}
         disabled={disabled}
         onClick={() => setQty(product, 1)}
-        className="h-8 min-w-16 border-primary/60 font-bold text-primary hover:bg-accent hover:text-primary"
+        className={cn("border-primary/60 font-bold text-primary hover:bg-accent hover:text-primary", big ? "h-11 min-w-32 text-base" : "h-8 min-w-16")}
         aria-label={`Add ${product.name} to cart`}
       >
         ADD
@@ -99,10 +111,10 @@ export function AddToCart({ product, available }: { product: Product; available?
     );
   }
   return (
-    <div className="flex h-8 min-w-16 items-center justify-between rounded-lg bg-primary text-primary-foreground shadow-sm">
+    <div className={cn("flex items-center justify-between rounded-lg bg-primary text-primary-foreground shadow-sm", big ? "h-11 min-w-32" : "h-8 min-w-16")}>
       <button
         type="button"
-        className="flex h-full w-7 items-center justify-center rounded-l-lg hover:bg-white/15"
+        className={cn("flex h-full items-center justify-center rounded-l-lg hover:bg-white/15", big ? "w-10" : "w-7")}
         onClick={() => setQty(product, qty - 1)}
         aria-label={`Remove one ${product.name}`}
       >
@@ -113,9 +125,19 @@ export function AddToCart({ product, available }: { product: Product; available?
       </span>
       <button
         type="button"
-        className="flex h-full w-7 items-center justify-center rounded-r-lg hover:bg-white/15 disabled:opacity-40"
-        onClick={() => setQty(product, qty + 1)}
-        disabled={atMax}
+        className={cn("flex h-full items-center justify-center rounded-r-lg hover:bg-white/15 aria-disabled:opacity-40", big ? "w-10" : "w-7")}
+        onClick={() => {
+          if (atMax) {
+            toast.info(
+              available !== undefined && qty >= available
+                ? `Only ${available} of ${product.name} in stock`
+                : `You can add at most ${product.max_per_order} of ${product.name} per order`,
+            );
+            return;
+          }
+          setQty(product, qty + 1);
+        }}
+        aria-disabled={atMax}
         aria-label={`Add one more ${product.name}`}
       >
         <Plus className="size-3.5" />

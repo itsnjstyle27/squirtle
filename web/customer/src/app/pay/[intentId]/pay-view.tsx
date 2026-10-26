@@ -1,7 +1,7 @@
 "use client";
 
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { CheckCircle2, Clock, Loader2, Lock, XCircle } from "lucide-react";
+import { Building2, CheckCircle2, Clock, CreditCard, Loader2, Lock, Smartphone, XCircle } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { LogoMark } from "@/components/brand/logo";
@@ -12,12 +12,20 @@ import { useAuth } from "@/lib/auth";
 import { rupees, shortId } from "@/lib/format";
 import { useIsClient } from "@/lib/persisted";
 import type { PaymentIntent } from "@/lib/types";
+import { cn } from "@/lib/utils";
 
 type Outcome = "success" | "fail" | "timeout";
+type Method = "upi" | "card" | "netbanking";
 
-const options: { outcome: Outcome; label: string; hint: string; icon: typeof CheckCircle2; className: string }[] = [
+const methods: { id: Method; label: string; icon: typeof Smartphone; hint: string }[] = [
+  { id: "upi", label: "UPI", icon: Smartphone, hint: "Pay with any UPI app on your phone" },
+  { id: "card", label: "Credit or debit card", icon: CreditCard, hint: "Visa, Mastercard, RuPay" },
+  { id: "netbanking", label: "Net banking", icon: Building2, hint: "All major Indian banks" },
+];
+
+const outcomes: { outcome: Outcome; label: string; hint: string; icon: typeof CheckCircle2; className: string }[] = [
   { outcome: "success", label: "Pay successfully", hint: "The provider confirms by webhook (sent twice, to test idempotency)", icon: CheckCircle2, className: "bg-success text-white hover:bg-success/90" },
-  { outcome: "fail", label: "Decline payment", hint: "Card declined: the saga releases your items", icon: XCircle, className: "bg-destructive text-white hover:bg-destructive/90" },
+  { outcome: "fail", label: "Decline payment", hint: "Declined: the saga releases your items", icon: XCircle, className: "bg-destructive text-white hover:bg-destructive/90" },
   { outcome: "timeout", label: "Never respond", hint: "No webhook arrives: the order times out and compensates", icon: Clock, className: "bg-secondary text-secondary-foreground hover:bg-secondary/80" },
 ];
 
@@ -26,6 +34,7 @@ export function PayView({ intentId }: { intentId: string }) {
   const isClient = useIsClient();
   const { user, openLogin } = useAuth();
   const router = useRouter();
+  const [method, setMethod] = useState<Method>("upi");
   const [idemKey] = useState(newIdempotencyKey);
   const intent = useQuery({
     queryKey: ["intent", intentId],
@@ -46,6 +55,7 @@ export function PayView({ intentId }: { intentId: string }) {
       </div>
     );
   }
+  const payable = intent.data?.status === "REQUIRES_PAYMENT";
 
   return (
     <div className="mx-auto flex max-w-md flex-col gap-4 py-4">
@@ -63,7 +73,7 @@ export function PayView({ intentId }: { intentId: string }) {
             <>
               <p className="text-sm text-muted-foreground">Amount due for order #{shortId(intent.data.order_id)}</p>
               <p className="mt-1 text-4xl font-extrabold tabular-nums">{rupees(intent.data.amount_paise)}</p>
-              {intent.data.status !== "REQUIRES_PAYMENT" && (
+              {!payable && (
                 <p className="mt-3 rounded-lg bg-muted px-3 py-2 text-sm">
                   This payment is <b>{intent.data.status.toLowerCase()}</b>.{" "}
                   <button type="button" className="font-semibold text-primary underline" onClick={() => router.push(`/orders/${intent.data!.order_id}`)}>
@@ -73,26 +83,50 @@ export function PayView({ intentId }: { intentId: string }) {
               )}
             </>
           )}
-          <div className="mt-5 flex flex-col gap-2.5">
-            {options.map((o) => (
-              <div key={o.outcome}>
-                <Button
-                  size="lg"
-                  className={`h-12 w-full rounded-xl text-base font-bold ${o.className}`}
-                  disabled={simulate.isPending || intent.data?.status !== "REQUIRES_PAYMENT"}
-                  onClick={() => simulate.mutate(o.outcome)}
-                >
-                  {simulate.isPending && simulate.variables === o.outcome ? <Loader2 className="animate-spin" /> : <o.icon />}
-                  {o.label}
-                </Button>
-                <p className="mt-1 px-1 text-xs text-muted-foreground">{o.hint}</p>
-              </div>
+
+          <h2 className="mt-5 mb-2 text-sm font-bold">Choose a payment method</h2>
+          <div className="flex flex-col gap-2" role="radiogroup" aria-label="Payment method">
+            {methods.map((m) => (
+              <button
+                key={m.id}
+                type="button"
+                role="radio"
+                aria-checked={method === m.id}
+                onClick={() => setMethod(m.id)}
+                className={cn("flex items-center gap-3 rounded-xl border p-3 text-left hover:bg-muted", method === m.id && "border-primary bg-accent/60")}
+              >
+                <m.icon className="size-5 text-primary" />
+                <span>
+                  <b className="block text-sm">{m.label}</b>
+                  <span className="text-xs text-muted-foreground">{m.hint}</span>
+                </span>
+              </button>
             ))}
+          </div>
+
+          <div className="mt-5 rounded-2xl border border-dashed p-3">
+            <p className="mb-2 text-xs font-bold tracking-wide text-muted-foreground uppercase">Sandbox: pick what the provider does</p>
+            <div className="flex flex-col gap-2.5">
+              {outcomes.map((o) => (
+                <div key={o.outcome}>
+                  <Button
+                    size="lg"
+                    className={`h-12 w-full rounded-xl text-base font-bold ${o.className}`}
+                    disabled={simulate.isPending || !payable}
+                    onClick={() => simulate.mutate(o.outcome)}
+                  >
+                    {simulate.isPending && simulate.variables === o.outcome ? <Loader2 className="animate-spin" /> : <o.icon />}
+                    {o.label}
+                  </Button>
+                  <p className="mt-1 px-1 text-xs text-muted-foreground">{o.hint}</p>
+                </div>
+              ))}
+            </div>
           </div>
         </div>
       </div>
       <p className="flex items-center justify-center gap-1.5 text-xs text-muted-foreground">
-        <Lock className="size-3.5" /> No card details are collected. Nothing is charged.
+        <Lock className="size-3.5" /> No card, UPI or bank details are collected. Nothing is charged.
       </p>
     </div>
   );

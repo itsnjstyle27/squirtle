@@ -2,27 +2,34 @@
 
 import { ChevronRight } from "lucide-react";
 import Link from "next/link";
+import type { ReactNode } from "react";
 import { NotServiceable } from "@/components/not-serviceable";
 import { ProductCardSkeleton } from "@/components/product-card";
 import { ProductRail } from "@/components/product-grid";
 import { Skeleton } from "@/components/ui/skeleton";
+import { useAuth } from "@/lib/auth";
 import { tileVars } from "@/lib/format";
 import { useLocation } from "@/lib/location";
 import { useIsClient } from "@/lib/persisted";
-import { useAllProducts, useCategories } from "@/lib/queries";
+import { useAllProducts, useBestsellers, useCatalog, useMyOrders, useProductsByIds } from "@/lib/queries";
 import type { Product } from "@/lib/types";
 
 const promos = [
   { title: "Fresh fruit & veg", sub: "Picked this morning, at your door in minutes", emoji: "🥭🍌🥦", from: "#5a3cf0", to: "#9a3fd6", href: "/category/fruits-vegetables" },
   { title: "Dairy & breakfast", sub: "Milk, bread and eggs before the kettle boils", emoji: "🥛🍞🥚", from: "#ff6a3d", to: "#ff9b54", href: "/category/dairy-bread-eggs" },
   { title: "Midnight munchies", sub: "Chips, chocolate and cold drinks till late", emoji: "🍿🍫🥤", from: "#1f2a44", to: "#3c4a7a", href: "/category/snacks-munchies" },
+  { title: "Flat ₹50 off", sub: "Use FLAT50 on orders of ₹499 or more", emoji: "🎟️🛒", from: "#0f7a63", to: "#2fb58e", href: "/category/atta-rice-dal" },
 ];
+
+const railCategories = ["dairy-bread-eggs", "fruits-vegetables", "snacks-munchies", "cold-drinks-juices", "sweet-tooth"];
 
 export function HomeView() {
   const { location } = useLocation();
   const isClient = useIsClient();
-  const categories = useCategories();
+  const catalog = useCatalog();
   const products = useAllProducts();
+  const bestsellers = useBestsellers();
+  const again = useOrderAgain();
 
   if (isClient && location && !location.service.serviceable) return <NotServiceable />;
 
@@ -32,6 +39,7 @@ export function HomeView() {
     list.push(p);
     byCategory.set(p.category_id, list);
   }
+  const categories = new Map((catalog.data?.categories ?? []).map((c) => [c.id, c]));
 
   return (
     <div className="flex flex-col gap-8">
@@ -57,29 +65,47 @@ export function HomeView() {
         ))}
       </section>
 
-      <section aria-labelledby="cat-heading">
-        <h2 id="cat-heading" className="mb-3 text-lg font-extrabold">
-          Shop by category
-        </h2>
-        <div className="grid grid-cols-4 gap-x-3 gap-y-4 sm:grid-cols-6 lg:grid-cols-12">
-          {categories.isLoading || !categories.data
-            ? Array.from({ length: 12 }, (_, i) => <Skeleton key={i} className="aspect-square rounded-2xl" />)
-            : categories.data.map((c) => (
-                <Link key={c.id} href={`/category/${c.id}`} className="group flex flex-col items-center gap-1.5 text-center">
-                  <span
-                    className="tile flex aspect-square w-full items-center justify-center rounded-2xl text-3xl transition-transform group-hover:scale-105 sm:text-4xl"
-                    style={tileVars(c.id)}
-                    aria-hidden="true"
-                  >
-                    {c.emoji}
-                  </span>
-                  <span className="text-xs leading-tight font-semibold">{c.name}</span>
-                </Link>
-              ))}
-        </div>
-      </section>
+      {again.products.length > 0 && (
+        <Rail title="Order again" subtitle="From your past orders" products={again.products} />
+      )}
 
-      {products.isLoading || !categories.data ? (
+      {!catalog.data
+        ? Array.from({ length: 2 }, (_, i) => (
+            <section key={i}>
+              <Skeleton className="mb-3 h-6 w-48" />
+              <div className="grid grid-cols-4 gap-3 sm:grid-cols-6 lg:grid-cols-8">
+                {Array.from({ length: 8 }, (_, j) => (
+                  <Skeleton key={j} className="aspect-square rounded-2xl" />
+                ))}
+              </div>
+            </section>
+          ))
+        : catalog.data.sections.map((section) => (
+            <section key={section.name} aria-label={section.name}>
+              <h2 className="mb-3 text-lg font-extrabold">{section.name}</h2>
+              <div className="grid grid-cols-4 gap-x-3 gap-y-4 sm:grid-cols-6 lg:grid-cols-8">
+                {section.category_ids
+                  .map((id) => categories.get(id))
+                  .flatMap((c) => (c ? [c] : []))
+                  .map((c) => (
+                    <Link key={c.id} href={`/category/${c.id}`} className="group flex flex-col items-center gap-1.5 text-center">
+                      <span
+                        className="tile flex aspect-square w-full items-center justify-center rounded-2xl text-3xl transition-transform group-hover:scale-105 sm:text-4xl"
+                        style={tileVars(c.id)}
+                        aria-hidden="true"
+                      >
+                        {c.emoji}
+                      </span>
+                      <span className="text-xs leading-tight font-semibold">{c.name}</span>
+                    </Link>
+                  ))}
+              </div>
+            </section>
+          ))}
+
+      {bestsellers.data && bestsellers.data.length > 0 && <Rail title="Bestsellers" subtitle="What Bengaluru is ordering" products={bestsellers.data} />}
+
+      {products.isLoading || !catalog.data ? (
         <section>
           <Skeleton className="mb-3 h-6 w-48" />
           <div className="flex gap-3 overflow-hidden">
@@ -91,24 +117,56 @@ export function HomeView() {
           </div>
         </section>
       ) : (
-        categories.data.map((c) => {
-          const list = byCategory.get(c.id);
-          if (!list?.length) return null;
+        railCategories.map((id) => {
+          const c = categories.get(id);
+          const list = byCategory.get(id);
+          if (!c || !list?.length) return null;
           return (
-            <section key={c.id} aria-labelledby={`rail-${c.id}`}>
-              <div className="mb-3 flex items-center justify-between">
-                <h2 id={`rail-${c.id}`} className="text-lg font-extrabold">
-                  {c.name}
-                </h2>
+            <Rail
+              key={id}
+              title={c.name}
+              products={list.slice(0, 12)}
+              action={
                 <Link href={`/category/${c.id}`} className="flex items-center text-sm font-semibold text-primary hover:underline">
                   See all <ChevronRight className="size-4" />
                 </Link>
-              </div>
-              <ProductRail products={list.slice(0, 10)} />
-            </section>
+              }
+            />
           );
         })
       )}
     </div>
   );
+}
+
+function Rail({ title, subtitle, products, action }: { title: string; subtitle?: string; products: Product[]; action?: ReactNode }) {
+  const id = `rail-${title.toLowerCase().replace(/[^a-z]+/g, "-")}`;
+  return (
+    <section aria-labelledby={id}>
+      <div className="mb-3 flex items-end justify-between gap-2">
+        <div>
+          <h2 id={id} className="text-lg font-extrabold">
+            {title}
+          </h2>
+          {subtitle && <p className="text-xs text-muted-foreground">{subtitle}</p>}
+        </div>
+        {action}
+      </div>
+      <ProductRail products={products} />
+    </section>
+  );
+}
+
+/** Products from the customer's delivered orders, most recent first. */
+function useOrderAgain() {
+  const { user } = useAuth();
+  const orders = useMyOrders();
+  const ids: string[] = [];
+  for (const o of orders.data ?? []) {
+    if (o.status !== "DELIVERED") continue;
+    for (const l of o.items ?? []) if (!ids.includes(l.product_id)) ids.push(l.product_id);
+  }
+  const products = useProductsByIds(user ? ids.slice(0, 16) : []);
+  const byId = new Map((products.data ?? []).map((p) => [p.id, p]));
+  return { products: ids.flatMap((id) => (byId.get(id)?.active ? [byId.get(id)!] : [])) };
 }

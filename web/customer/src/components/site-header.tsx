@@ -1,6 +1,6 @@
 "use client";
 
-import { ChevronDown, LogOut, Moon, Package, Search, ShoppingBag, Sun, User as UserIcon, X } from "lucide-react";
+import { ChevronDown, CircleHelp, History, LogOut, MapPin, Moon, Package, Search, ShoppingBag, Sun, TrendingUp, User as UserIcon, X } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useTheme } from "next-themes";
@@ -23,6 +23,8 @@ import { useCart } from "@/lib/cart";
 import { rupees } from "@/lib/format";
 import { useLocation } from "@/lib/location";
 import { useIsClient } from "@/lib/persisted";
+import { useSuggest } from "@/lib/queries";
+import { useRecentSearches } from "@/lib/recent-searches";
 
 export function SiteHeader() {
   return (
@@ -75,7 +77,7 @@ function LocationButton() {
   );
 }
 
-const hints = ["milk", "bread", "chips", "coffee", "eggs", "bananas"];
+const hints = ["milk", "bread", "chips", "coffee", "eggs", "bananas", "atta", "ice cream"];
 
 function SearchBox() {
   const router = useRouter();
@@ -83,11 +85,21 @@ function SearchBox() {
   const params = useSearchParams();
   const onSearchPage = pathname === "/search";
   const [value, setValue] = useState(() => (onSearchPage ? (params.get("q") ?? "") : ""));
-  const debounced = useDebounced(value, 300);
-  const hint = hints[new Date().getMinutes() % hints.length];
+  const [open, setOpen] = useState(false);
+  const debounced = useDebounced(value, 250);
+  const [hintIndex, setHintIndex] = useState(0);
   const lastPushed = useRef(value);
+  const box = useRef<HTMLDivElement>(null);
+  const { recent, remember, clear } = useRecentSearches();
+  const suggest = useSuggest(open ? debounced : "");
 
-  // Navigate when the debounced text changes (not on every keystroke).
+  // Rotate the placeholder like the big apps do.
+  useEffect(() => {
+    const t = setInterval(() => setHintIndex((i) => (i + 1) % hints.length), 2500);
+    return () => clearInterval(t);
+  }, []);
+
+  // Live results: navigate when the debounced text changes (not on every keystroke).
   useEffect(() => {
     const q = debounced.trim();
     if (q === lastPushed.current.trim()) return;
@@ -101,26 +113,132 @@ function SearchBox() {
     }
   }, [debounced, onSearchPage, router]);
 
+  // Close the dropdown on an outside click.
+  useEffect(() => {
+    const onDown = (e: MouseEvent) => {
+      if (box.current && !box.current.contains(e.target as Node)) setOpen(false);
+    };
+    document.addEventListener("mousedown", onDown);
+    return () => document.removeEventListener("mousedown", onDown);
+  }, []);
+
+  const go = (url: string, term?: string) => {
+    if (term) remember(term);
+    setOpen(false);
+    router.push(url);
+  };
+  const searchFor = (term: string) => {
+    setValue(term);
+    lastPushed.current = term;
+    go(`/search?q=${encodeURIComponent(term)}`, term);
+  };
+  const typing = value.trim().length > 0;
+  const suggestions = typing ? (suggest.data?.suggestions ?? []) : [];
+  const trending = suggest.data?.trending ?? [];
+  const showDropdown = open && (typing ? suggestions.length > 0 : recent.length > 0 || trending.length > 0);
+
   return (
-    <div className="relative">
-      <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />
-      <Input
-        type="search"
-        value={value}
-        onChange={(e) => setValue(e.target.value)}
-        placeholder={`Search for "${hint}"`}
-        aria-label="Search products"
-        className="h-10 rounded-xl bg-muted/60 pr-9 pl-9"
-      />
-      {value && (
-        <button
-          type="button"
-          onClick={() => setValue("")}
-          className="absolute top-1/2 right-2 rounded p-1 text-muted-foreground hover:text-foreground"
-          aria-label="Clear search"
-        >
-          <X className="size-4" />
-        </button>
+    <div className="relative" ref={box}>
+      <form
+        role="search"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (value.trim()) searchFor(value.trim());
+        }}
+      >
+        <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />
+        <Input
+          type="search"
+          value={value}
+          onChange={(e) => {
+            setValue(e.target.value);
+            setOpen(true);
+          }}
+          onFocus={() => setOpen(true)}
+          onKeyDown={(e) => {
+            if (e.key === "Escape") setOpen(false);
+          }}
+          placeholder={`Search for "${hints[hintIndex]}"`}
+          aria-label="Search products"
+          aria-expanded={showDropdown}
+          aria-controls="search-suggestions"
+          autoComplete="off"
+          className="h-10 rounded-xl bg-muted/60 pr-9 pl-9"
+        />
+        {value && (
+          <button
+            type="button"
+            onClick={() => {
+              setValue("");
+              setOpen(true);
+            }}
+            className="absolute top-1/2 right-2 rounded p-1 text-muted-foreground hover:text-foreground"
+            aria-label="Clear search"
+          >
+            <X className="size-4" />
+          </button>
+        )}
+      </form>
+
+      {showDropdown && (
+        <div id="search-suggestions" className="absolute inset-x-0 top-12 z-50 overflow-hidden rounded-2xl border bg-popover p-2 text-popover-foreground shadow-xl">
+          {typing ? (
+            <ul aria-label="Suggestions">
+              {suggestions.map((s) => (
+                <li key={`${s.kind}-${s.id}`}>
+                  <button
+                    type="button"
+                    className="flex w-full items-center gap-3 rounded-lg px-2 py-1.5 text-left text-sm hover:bg-muted"
+                    onClick={() =>
+                      go(
+                        s.kind === "product" ? `/product/${s.id}` : s.kind === "category" ? `/category/${s.id}` : `/category/${s.category_id}?sub=${s.id}`,
+                        value,
+                      )
+                    }
+                  >
+                    <span className="flex size-9 items-center justify-center rounded-lg bg-muted text-lg" aria-hidden="true">
+                      {s.emoji}
+                    </span>
+                    <span className="min-w-0 flex-1 truncate font-medium">{s.name}</span>
+                    <span className="text-xs text-muted-foreground">{s.kind === "product" ? "Product" : "Category"}</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <div className="flex flex-col gap-3 p-1">
+              {recent.length > 0 && (
+                <div>
+                  <div className="mb-1.5 flex items-center justify-between">
+                    <span className="text-xs font-bold text-muted-foreground uppercase">Recent searches</span>
+                    <button type="button" onClick={clear} className="text-xs font-semibold text-primary hover:underline">
+                      Clear
+                    </button>
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    {recent.map((t) => (
+                      <button key={t} type="button" onClick={() => searchFor(t)} className="flex items-center gap-1 rounded-full border px-3 py-1 text-sm hover:bg-muted">
+                        <History className="size-3.5 text-muted-foreground" /> {t}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+              {trending.length > 0 && (
+                <div>
+                  <span className="mb-1.5 block text-xs font-bold text-muted-foreground uppercase">Trending</span>
+                  <div className="flex flex-wrap gap-2">
+                    {trending.map((t) => (
+                      <button key={t} type="button" onClick={() => searchFor(t)} className="flex items-center gap-1 rounded-full border px-3 py-1 text-sm hover:bg-muted">
+                        <TrendingUp className="size-3.5 text-primary" /> {t}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
       )}
     </div>
   );
@@ -168,6 +286,16 @@ function AccountMenu() {
         <DropdownMenuItem asChild>
           <Link href="/orders">
             <Package /> My orders
+          </Link>
+        </DropdownMenuItem>
+        <DropdownMenuItem asChild>
+          <Link href="/account">
+            <MapPin /> Account &amp; addresses
+          </Link>
+        </DropdownMenuItem>
+        <DropdownMenuItem asChild>
+          <Link href="/help">
+            <CircleHelp /> Help &amp; support
           </Link>
         </DropdownMenuItem>
         <DropdownMenuItem onClick={logout}>
