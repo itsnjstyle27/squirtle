@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/golang-jwt/jwt/v5"
 )
@@ -35,11 +36,14 @@ func (m *memRepo) PutChallenge(_ context.Context, c Challenge) error {
 	return nil
 }
 
-func (m *memRepo) IncrementAttempts(_ context.Context, email string) error {
-	c := m.challenges[email]
+func (m *memRepo) CountAttempt(ctx context.Context, email string) (Challenge, error) {
+	c, err := m.GetChallenge(ctx, email)
+	if err != nil {
+		return c, err
+	}
 	c.Attempts++
 	m.challenges[email] = c
-	return nil
+	return c, nil
 }
 
 func (m *memRepo) DeleteChallenge(_ context.Context, email string) error {
@@ -165,9 +169,19 @@ func TestValidateAddressDetails(t *testing.T) {
 	if err != nil || got.House != "Flat 4B, Lake View" || got.ReceiverPhone != "9845012345" {
 		t.Fatalf("got %+v, %v", got, err)
 	}
+	// Limits are in characters: this landmark is 115 of them but 300+ bytes.
+	hindi := base
+	hindi.Landmark = strings.Repeat("मंदिर", 23)
+	if _, err := ValidateAddress(hindi); err != nil {
+		t.Fatalf("%d-character landmark refused: %v", utf8.RuneCountInString(hindi.Landmark), err)
+	}
+	var ve ValidationError
+	hindi.Landmark += "मंदिर पास"
+	if _, err := ValidateAddress(hindi); !errors.As(err, &ve) || ve.Field != "landmark" {
+		t.Fatalf("want landmark error, got %v", err)
+	}
 	bad := base
 	bad.ReceiverPhone = "12345"
-	var ve ValidationError
 	if _, err := ValidateAddress(bad); !errors.As(err, &ve) || ve.Field != "receiver_phone" {
 		t.Fatalf("want receiver_phone error, got %v", err)
 	}

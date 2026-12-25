@@ -3,7 +3,9 @@
 package consumer
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"log/slog"
 	"strconv"
 	"strings"
@@ -15,6 +17,7 @@ import (
 
 	"github.com/itsnjstyle27/squirtle/pkg/inbox"
 	"github.com/itsnjstyle27/squirtle/pkg/kafka"
+	"github.com/itsnjstyle27/squirtle/pkg/postgres"
 	"github.com/itsnjstyle27/squirtle/services/notification/internal/hub"
 	"github.com/itsnjstyle27/squirtle/services/notification/internal/store"
 )
@@ -118,7 +121,7 @@ func (d *DeadLetters) Handle(ctx context.Context, msg kafka.Message) error {
 		EventID:       opt(h["event_id"]),
 		Error:         firstNonEmpty(h["dlq.error"], "unknown"),
 		Attempts:      attempts,
-		Key:           opt(string(rec.Key)),
+		Key:           opt(postgres.Text(string(rec.Key), maxHeader)),
 		Value:         printable(rec.Value),
 		TraceID:       opt(traceID(h["traceparent"])),
 	}
@@ -132,15 +135,27 @@ func (d *DeadLetters) Handle(ctx context.Context, msg kafka.Message) error {
 	if inserted {
 		d.Log.WarnContext(ctx, "dead letter recorded", slog.String("consumer_group", dl.ConsumerGroup),
 			slog.String("topic", dl.Topic), slog.Int64("offset", dl.Offset), slog.String("error", dl.Error))
-		d.Hub.Publish(ctx, hub.Message{Type: "DeadLetter", Data: []byte(`{"consumer_group":"` + jsonEscape(dl.ConsumerGroup) + `"}`)})
+		data, err := json.Marshal(map[string]string{"consumer_group": dl.ConsumerGroup})
+		if err != nil {
+			return err
+		}
+		d.Hub.Publish(ctx, hub.Message{Type: "DeadLetter", Data: data})
 	}
 	return nil
 }
 
+// Bounds on what is kept of a dead letter, in bytes.
+const (
+	maxHeader = 1000
+	maxValue  = 4096
+)
+
+// headers returns rec's headers as storable text. A dead letter may hold
+// anything, and one that cannot be stored would block the queue for good.
 func headers(rec *kgo.Record) map[string]string {
 	m := make(map[string]string, len(rec.Headers))
 	for _, h := range rec.Headers {
-		m[h.Key] = string(h.Value)
+		m[h.Key] = postgres.Text(string(h.Value), maxHeader)
 	}
 	return m
 }
@@ -161,17 +176,10 @@ func traceID(tp string) string {
 	return ""
 }
 
+// printable returns text as is and escapes anything binary.
 func printable(b []byte) string {
-	if len(b) > 4096 {
-		b = b[:4096]
+	if utf8.Valid(b) && !bytes.ContainsRune(b, 0) {
+		return postgres.Text(string(b), maxValue)
 	}
-	if utf8.Valid(b) {
-		return string(b)
-	}
-	return strconv.Quote(string(b))
-}
-
-func jsonEscape(s string) string {
-	q := strconv.Quote(s)
-	return q[1 : len(q)-1]
+	return strconv.Quote(string(b[:min(len(b), maxValue)]))
 }

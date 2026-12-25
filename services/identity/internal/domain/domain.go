@@ -15,6 +15,7 @@ import (
 	"regexp"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 // Errors the API layer maps to HTTP/gRPC statuses.
@@ -69,7 +70,8 @@ type Challenge struct {
 type Repo interface {
 	GetChallenge(ctx context.Context, email string) (Challenge, error)
 	PutChallenge(ctx context.Context, c Challenge) error
-	IncrementAttempts(ctx context.Context, email string) error
+	// CountAttempt adds one attempt and returns the challenge including it.
+	CountAttempt(ctx context.Context, email string) (Challenge, error)
 	DeleteChallenge(ctx context.Context, email string) error
 	UpsertUser(ctx context.Context, id, email string) (User, error)
 	GetUser(ctx context.Context, id string) (User, error)
@@ -142,29 +144,28 @@ func (s *Service) RequestOTP(ctx context.Context, rawEmail string) (code string,
 	return code, err
 }
 
-// VerifyOTP checks the code and returns the (possibly new) user.
+// VerifyOTP checks the code and returns the (possibly new) user. The attempt
+// is counted before the code is compared, so guesses sent in parallel cannot
+// get past the limit.
 func (s *Service) VerifyOTP(ctx context.Context, rawEmail, code string) (User, error) {
 	email, err := NormalizeEmail(rawEmail)
 	if err != nil {
 		return User{}, err
 	}
-	c, err := s.Repo.GetChallenge(ctx, email)
+	c, err := s.Repo.CountAttempt(ctx, email)
 	if errors.Is(err, ErrNotFound) {
 		return User{}, ErrInvalidCode
 	}
 	if err != nil {
 		return User{}, err
 	}
-	if c.Attempts >= OTPMaxAttempts {
+	if c.Attempts > OTPMaxAttempts {
 		return User{}, ErrTooManyAttempts
 	}
 	if s.Now().After(c.ExpiresAt) {
 		return User{}, ErrInvalidCode
 	}
 	if subtle.ConstantTimeCompare([]byte(hashCode(email, strings.TrimSpace(code))), []byte(c.CodeHash)) != 1 {
-		if err := s.Repo.IncrementAttempts(ctx, email); err != nil {
-			return User{}, err
-		}
 		return User{}, ErrInvalidCode
 	}
 	if err := s.Repo.DeleteChallenge(ctx, email); err != nil {
@@ -176,7 +177,7 @@ func (s *Service) VerifyOTP(ctx context.Context, rawEmail, code string) (User, e
 // UpdateName changes the display name.
 func (s *Service) UpdateName(ctx context.Context, userID, name string) (User, error) {
 	name = strings.TrimSpace(name)
-	if len(name) == 0 || len(name) > 80 {
+	if name == "" || utf8.RuneCountInString(name) > 80 {
 		return User{}, ValidationError{"name", "must be 1-80 characters"}
 	}
 	return s.Repo.UpdateName(ctx, userID, name)
@@ -206,24 +207,24 @@ var phoneDigits = regexp.MustCompile(`^[6-9][0-9]{9}$`)
 // ValidateAddress trims every field and checks lengths, the location and the
 // receiver's phone number (a 10-digit Indian mobile, "+91" optional).
 func ValidateAddress(a Address) (Address, error) {
-	trim := func(s *string) { *s = strings.TrimSpace(*s) }
 	for _, f := range []*string{&a.Label, &a.Line, &a.House, &a.Floor, &a.Landmark, &a.ReceiverName, &a.ReceiverPhone} {
-		trim(f)
+		*f = strings.TrimSpace(*f)
 	}
+	tooLong := func(s string, limit int) bool { return utf8.RuneCountInString(s) > limit }
 	phone := strings.NewReplacer(" ", "", "-", "").Replace(a.ReceiverPhone)
 	phone = strings.TrimPrefix(strings.TrimPrefix(phone, "+91"), "0")
 	switch {
-	case a.Label == "" || len(a.Label) > 30:
+	case a.Label == "" || tooLong(a.Label, 30):
 		return Address{}, ValidationError{"label", "must be 1-30 characters"}
-	case a.Line == "" || len(a.Line) > 200:
+	case a.Line == "" || tooLong(a.Line, 200):
 		return Address{}, ValidationError{"line", "must be 1-200 characters"}
-	case len(a.House) > 120:
+	case tooLong(a.House, 120):
 		return Address{}, ValidationError{"house", "must be at most 120 characters"}
-	case len(a.Floor) > 30:
+	case tooLong(a.Floor, 30):
 		return Address{}, ValidationError{"floor", "must be at most 30 characters"}
-	case len(a.Landmark) > 120:
+	case tooLong(a.Landmark, 120):
 		return Address{}, ValidationError{"landmark", "must be at most 120 characters"}
-	case len(a.ReceiverName) > 80:
+	case tooLong(a.ReceiverName, 80):
 		return Address{}, ValidationError{"receiver_name", "must be at most 80 characters"}
 	case phone != "" && !phoneDigits.MatchString(phone):
 		return Address{}, ValidationError{"receiver_phone", "must be a 10-digit mobile number"}

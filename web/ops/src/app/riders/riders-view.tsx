@@ -12,8 +12,8 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { api } from "@/lib/api";
 import { rupees, shortId } from "@/lib/format";
-import { useLive } from "@/lib/live";
-import { ALL_STORES, useSession, useStoresQueryFn } from "@/lib/session";
+import { useLive, useRiderPings } from "@/lib/live";
+import { ALL_STORES, useSession, useStores } from "@/lib/session";
 import type { Delivery, PickTask, Rider } from "@/lib/types";
 
 const statusStyle: Record<Rider["status"], string> = {
@@ -23,14 +23,11 @@ const statusStyle: Record<Rider["status"], string> = {
   OFFLINE: "bg-muted text-muted-foreground",
 };
 
-type Ping = { lat: number; lng: number; progress: number; eta: number };
-
 export function RidersView() {
   const { storeId } = useSession();
   const qc = useQueryClient();
-  const [pings, setPings] = useState<Record<string, Ping>>({});
-  const stores = useQuery({ queryKey: ["stores"], queryFn: useStoresQueryFn(), staleTime: Infinity });
-  const store = stores.data?.find((s) => s.id === storeId);
+  const pings = useRiderPings();
+  const store = useStores().data?.find((s) => s.id === storeId);
   const riders = useQuery({
     queryKey: ["riders", storeId],
     queryFn: () => api<{ riders: Rider[] }>(`/v1/ops/riders?store_id=${storeId}`).then((r) => r.riders),
@@ -43,21 +40,16 @@ export function RidersView() {
     enabled: storeId !== ALL_STORES,
     refetchInterval: 5000,
   });
-  useLive((e) => {
-    if (e.type === "RiderLocationUpdated") {
-      const d = e.data;
-      setPings((p) => ({ ...p, [String(d.rider_id)]: { lat: Number(d.lat), lng: Number(d.lng), progress: Number(d.progress), eta: Number(d.eta_seconds) } }));
-      return;
-    }
+  const refresh = () => {
     qc.invalidateQueries({ queryKey: ["riders", storeId] });
     qc.invalidateQueries({ queryKey: ["deliveries", storeId] });
+  };
+  useLive((e) => {
+    if (e.type !== "RiderLocationUpdated") refresh();
   });
   const act = useMutation({
     mutationFn: (path: string) => api(path, { method: "POST", json: {} }),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ["riders", storeId] });
-      qc.invalidateQueries({ queryKey: ["deliveries", storeId] });
-    },
+    onSuccess: refresh,
   });
 
   if (storeId === ALL_STORES) return <p className="rounded-xl border border-dashed p-6 text-center text-sm text-muted-foreground">Choose a store in the top bar to see its riders and deliveries.</p>;
@@ -68,7 +60,7 @@ export function RidersView() {
     ...(riders.data ?? [])
       .filter((r) => r.status === "DELIVERING")
       .map((r) => {
-        const p = pings[r.id];
+        const p = pings[r.current_order_id ?? ""];
         return { id: r.id, lat: p?.lat ?? r.lat, lng: p?.lng ?? r.lng, kind: "emoji" as const, emoji: "🛵", label: r.name, moving: true };
       }),
     ...(deliveries.data ?? []).map((d) => ({ id: `to-${d.order_id}`, lat: d.to_lat, lng: d.to_lng, kind: "emoji" as const, emoji: "🏠", label: `#${shortId(d.order_id)}` })),
@@ -90,7 +82,7 @@ export function RidersView() {
           <h2 className="font-bold">Active deliveries</h2>
           {(deliveries.data ?? []).length === 0 && <p className="rounded-xl border border-dashed p-6 text-center text-sm text-muted-foreground">No orders on the road</p>}
           {(deliveries.data ?? []).map((d) => {
-            const p = pings[d.rider_id];
+            const p = pings[d.order_id];
             return (
               <div key={d.order_id} className="flex flex-col gap-2 rounded-xl border bg-card p-3">
                 <div className="flex items-center justify-between">
@@ -108,10 +100,7 @@ export function RidersView() {
                     <Bike /> Start delivery
                   </Button>
                 ) : (
-                  <HandOver orderId={d.order_id} arrived={!!p && p.progress >= 1} etaSeconds={p?.eta} onDone={() => {
-                    qc.invalidateQueries({ queryKey: ["riders", storeId] });
-                    qc.invalidateQueries({ queryKey: ["deliveries", storeId] });
-                  }} />
+                  <HandOver orderId={d.order_id} arrived={!!p && p.progress >= 1} etaSeconds={p?.eta} onDone={refresh} />
                 )}
               </div>
             );
@@ -161,7 +150,6 @@ function HandOver({ orderId, arrived, etaSeconds, onDone }: { orderId: string; a
       toast.success("Delivered");
       onDone();
     },
-    onError: (e) => toast.error(e instanceof Error ? e.message : "Could not hand over"),
   });
   return (
     <form

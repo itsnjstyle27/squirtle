@@ -157,6 +157,9 @@ var Instructions = map[string]string{
 // MaxDeliveryNote bounds the free-text note for the rider.
 const MaxDeliveryNote = 140
 
+// MaxIssueNote bounds the free-text note on a problem report.
+const MaxIssueNote = 280
+
 // Issue kinds a customer can report after delivery.
 var IssueKinds = map[string]string{
 	"missing":    "Item missing",

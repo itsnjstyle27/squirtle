@@ -3,11 +3,17 @@ package postgres
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/exaring/otelpgx"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/itsnjstyle27/squirtle/pkg/backoff"
 )
 
 // Connect parses dsn, attaches OpenTelemetry tracing (every query becomes a
@@ -26,21 +32,17 @@ func Connect(ctx context.Context, dsn string) (*pgxpool.Pool, error) {
 		return nil, fmt.Errorf("create pool: %w", err)
 	}
 
-	backoff := 200 * time.Millisecond
-	for {
+	for attempt := 1; ; attempt++ {
 		pingCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 		err = pool.Ping(pingCtx)
 		cancel()
 		if err == nil {
 			break
 		}
-		select {
-		case <-ctx.Done():
+		if !backoff.Sleep(ctx, backoff.Jittered(attempt, 200*time.Millisecond, 3*time.Second)) {
 			pool.Close()
 			return nil, fmt.Errorf("postgres not reachable: %w", err)
-		case <-time.After(backoff):
 		}
-		backoff = min(backoff*2, 3*time.Second)
 	}
 
 	if err := otelpgx.RecordStats(pool); err != nil {
@@ -48,4 +50,23 @@ func Connect(ctx context.Context, dsn string) (*pgxpool.Pool, error) {
 		return nil, fmt.Errorf("pool metrics: %w", err)
 	}
 	return pool, nil
+}
+
+// Text makes s safe for a text column: at most maxBytes long, cut between
+// characters, and without the NUL bytes and invalid UTF-8 that Postgres
+// refuses. Use it for text from outside, such as error messages.
+func Text(s string, maxBytes int) string {
+	s = strings.ReplaceAll(strings.ToValidUTF8(s, "\uFFFD"), "\x00", "")
+	if len(s) <= maxBytes {
+		return s
+	}
+	return strings.ToValidUTF8(s[:maxBytes], "")
+}
+
+// IsNotFound reports whether a lookup by ID failed because there is no such
+// row. IDs arrive from URLs, and one that is not a UUID cannot name a row
+// either: Postgres refuses it with invalid_text_representation (22P02).
+func IsNotFound(err error) bool {
+	var pgErr *pgconn.PgError
+	return errors.Is(err, pgx.ErrNoRows) || (errors.As(err, &pgErr) && pgErr.Code == "22P02")
 }

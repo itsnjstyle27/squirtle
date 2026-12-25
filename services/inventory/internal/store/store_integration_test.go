@@ -265,3 +265,77 @@ func TestAdjustRefusesToGoBelowReserved(t *testing.T) {
 		t.Fatalf("got %+v %v", lvl, err)
 	}
 }
+
+// Expired holds are swept oldest first, which is not product order. Keeping
+// every row lock until the whole batch is done would deadlock with a checkout
+// that locks the same products in product order.
+func TestSweeperDoesNotDeadlockWithReservations(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	st, pool := newStore(t, 10*time.Millisecond)
+	const first, second = "db-brown-eggs", "db-toned-milk" // product order
+	for _, p := range []string{second, first} {
+		setStock(t, pool, p, 5)
+		if _, err := st.Reserve(ctx, uuid.NewString(), storeID, []domain.Line{{ProductID: p, Qty: 1}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	time.Sleep(50 * time.Millisecond)
+
+	checkout, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = checkout.Rollback(context.Background()) }()
+	lock := func(product string) error {
+		_, err := checkout.Exec(ctx, `UPDATE stock SET reserved = reserved + 1 WHERE store_id = $1 AND product_id = $2`, storeID, product)
+		return err
+	}
+	if err := lock(first); err != nil {
+		t.Fatal(err)
+	}
+
+	type result struct {
+		n   int
+		err error
+	}
+	swept := make(chan result, 1)
+	go func() {
+		n, err := st.SweepExpired(ctx, 100)
+		swept <- result{n, err}
+	}()
+	for waiting := 0; waiting == 0; time.Sleep(10 * time.Millisecond) {
+		if err := pool.QueryRow(ctx, `
+			SELECT count(*) FROM pg_stat_activity
+			WHERE datname = current_database() AND wait_event_type = 'Lock'`).Scan(&waiting); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := lock(second); err != nil {
+		t.Errorf("checkout: %v", err)
+	}
+	if err := checkout.Commit(ctx); err != nil {
+		t.Errorf("checkout commit: %v", err)
+	}
+	if got := <-swept; got.err != nil || got.n != 2 {
+		t.Errorf("swept %d holds, err %v; want both", got.n, got.err)
+	}
+}
+
+func TestAdjustRefusesWhatIsNotThere(t *testing.T) {
+	ctx := context.Background()
+	st, pool := newStore(t, time.Minute)
+	if _, err := st.Adjust(ctx, storeID, "never-stocked", -3, "count correction", "test"); !errors.Is(err, domain.ErrBelowReserved) {
+		t.Errorf("removing units of a product the store never had: %v", err)
+	}
+	var recorded int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM stock_adjustments`).Scan(&recorded); err != nil || recorded != 0 {
+		t.Errorf("%d adjustments recorded for a refused change (err %v)", recorded, err)
+	}
+	if _, err := st.Adjust(ctx, "no-such-store", "db-paneer", 3, "delivery", "test"); !errors.Is(err, domain.ErrNotFound) {
+		t.Errorf("unknown store: %v", err)
+	}
+	if lvl, err := st.Adjust(ctx, storeID, "new-product", 3, "delivery", "test"); err != nil || lvl.OnHand != 3 {
+		t.Errorf("first delivery of a new product: %+v %v", lvl, err)
+	}
+}

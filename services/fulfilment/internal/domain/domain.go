@@ -275,9 +275,6 @@ type OrderCancelled struct {
 
 // NewDeliveryCode returns a random 4-digit handover code.
 func NewDeliveryCode() string {
-	n, err := rand.Int(rand.Reader, big.NewInt(10_000))
-	if err != nil {
-		return "4821" // crypto/rand does not fail in practice
-	}
-	return fmt.Sprintf("%04d", n.Int64())
+	n, _ := rand.Int(rand.Reader, big.NewInt(10_000)) // rand.Reader never fails
+	return fmt.Sprintf("%04d", n)
 }

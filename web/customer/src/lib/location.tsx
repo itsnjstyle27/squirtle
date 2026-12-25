@@ -1,11 +1,11 @@
 "use client";
 
-import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from "react";
+import { createContext, useContext, useMemo, useState, type ReactNode } from "react";
 import { api } from "./api";
 import { createPersistedStore, useIsClient, usePersisted } from "./persisted";
 import type { Serviceability } from "./types";
 
-export type DeliveryLocation = {
+type DeliveryLocation = {
   lat: number;
   lng: number;
   label: string;
@@ -26,6 +26,13 @@ export const PRESETS: { label: string; lat: number; lng: number }[] = [
 
 const locationStore = createPersistedStore<DeliveryLocation | null>("squirtle.location", null);
 
+async function choose(lat: number, lng: number, label: string): Promise<DeliveryLocation> {
+  const service = await api<Serviceability>(`/v1/serviceability?lat=${lat}&lng=${lng}`);
+  const loc = { lat, lng, label, service };
+  locationStore.set(loc);
+  return loc;
+}
+
 type LocationContextValue = {
   location: DeliveryLocation | null;
   storeId: string | null;
@@ -42,21 +49,13 @@ export function LocationProvider({ children }: { children: ReactNode }) {
   const isClient = useIsClient();
   const [userOpen, setUserOpen] = useState<boolean | null>(null);
 
-  const choose = useCallback(async (lat: number, lng: number, label: string) => {
-    const service = await api<Serviceability>(`/v1/serviceability?lat=${lat}&lng=${lng}`);
-    const loc = { lat, lng, label, service };
-    locationStore.set(loc);
-    return loc;
-  }, []);
-
   // First visit: open the picker until a location is chosen.
   const pickerOpen = userOpen ?? (isClient && !location);
-  const setPickerOpen = useCallback((open: boolean) => setUserOpen(open), []);
 
   const storeId = location?.service.serviceable ? (location.service.store?.id ?? null) : null;
   const value = useMemo(
-    () => ({ location, storeId, choose, pickerOpen, setPickerOpen }),
-    [location, storeId, choose, pickerOpen, setPickerOpen],
+    () => ({ location, storeId, choose, pickerOpen, setPickerOpen: setUserOpen }),
+    [location, storeId, pickerOpen],
   );
   return <LocationContext.Provider value={value}>{children}</LocationContext.Provider>;
 }

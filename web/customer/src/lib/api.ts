@@ -80,8 +80,3 @@ export async function api<T>(path: string, init: ApiInit = {}): Promise<T> {
   }
   return data as T;
 }
-
-/** A fresh Idempotency-Key. */
-export function newIdempotencyKey(): string {
-  return crypto.randomUUID();
-}

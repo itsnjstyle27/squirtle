@@ -46,9 +46,14 @@ func newStore(t *testing.T) (*store.Store, *pgxpool.Pool) {
 // packedOrder runs an order through confirm -> pick -> pack at blr-hsr.
 func packedOrder(t *testing.T, st *store.Store) string {
 	t.Helper()
+	return packedOrderAt(t, st, "blr-hsr")
+}
+
+func packedOrderAt(t *testing.T, st *store.Store, storeID string) string {
+	t.Helper()
 	ctx := context.Background()
 	var oc domain.OrderConfirmed
-	oc.OrderID, oc.UserID, oc.StoreID = uuid.NewString(), uuid.NewString(), "blr-hsr"
+	oc.OrderID, oc.UserID, oc.StoreID = uuid.NewString(), uuid.NewString(), storeID
 	oc.Store.Name, oc.Store.Lat, oc.Store.Lng = "HSR", 12.9116, 77.6474
 	oc.Address.Label, oc.Address.Line, oc.Address.Lat, oc.Address.Lng = "Home", "x", 12.9105, 77.646
 	oc.Items = []domain.Item{{ProductID: "db-paneer", Name: "Paneer", Qty: 2}}
@@ -127,6 +132,33 @@ func TestDeliveryLifecycleFreesTheRider(t *testing.T) {
 	}
 }
 
+func TestStoreWithoutRidersDoesNotHoldUpOthers(t *testing.T) {
+	st, _ := newStore(t)
+	for range 50 {
+		packedOrderAt(t, st, "no-riders")
+	}
+	packedOrder(t, st)
+	assigned, waiting, err := st.AssignWaiting(context.Background())
+	if err != nil || assigned != 1 || waiting != 50 {
+		t.Fatalf("assigned %d, waiting %d, %v; want 1 and 50", assigned, waiting, err)
+	}
+}
+
+func TestMalformedOrderIDIsNotFound(t *testing.T) {
+	st, _ := newStore(t)
+	ctx := context.Background()
+	_, taskErr := st.Task(ctx, "nope")
+	for name, err := range map[string]error{
+		"task": taskErr, "start picking": st.StartPicking(ctx, "nope"), "mark": st.SetPicked(ctx, "nope", "a", 1),
+		"complete": st.CompletePicking(ctx, "nope"), "pack": st.Pack(ctx, "nope"),
+		"start delivery": st.StartDelivery(ctx, "nope", 30), "deliver": st.DeliverWithCode(ctx, "nope", "1234", false),
+	} {
+		if !errors.Is(err, domain.ErrNotFound) {
+			t.Errorf("%s: %v, want not found", name, err)
+		}
+	}
+}
+
 func TestCancelledOrderReleasesAssignedRider(t *testing.T) {
 	st, _ := newStore(t)
 	ctx := context.Background()
@@ -191,9 +223,17 @@ func TestCashOnDeliveryNeedsTheCashAndTheCode(t *testing.T) {
 	if _, _, err := st.AssignWaiting(ctx); err != nil {
 		t.Fatal(err)
 	}
-	must(t, st.StartDelivery(ctx, oc.OrderID, 30))
 	var code string
 	must(t, pool.QueryRow(ctx, `SELECT delivery_code FROM deliveries WHERE order_id = $1`, oc.OrderID).Scan(&code))
+	if err := st.DeliverWithCode(ctx, oc.OrderID, code, true); !errors.Is(err, domain.ErrWrongState) {
+		t.Fatalf("handed over before the rider left: %v", err)
+	}
+	var early *int64
+	must(t, pool.QueryRow(ctx, `SELECT cash_collected_paise FROM deliveries WHERE order_id = $1`, oc.OrderID).Scan(&early))
+	if early != nil {
+		t.Fatalf("a refused handover recorded %d paise as collected", *early)
+	}
+	must(t, st.StartDelivery(ctx, oc.OrderID, 30))
 	if err := st.DeliverWithCode(ctx, oc.OrderID, code, false); !errors.Is(err, domain.ErrCollectCash) {
 		t.Fatalf("handed over without the cash: %v", err)
 	}

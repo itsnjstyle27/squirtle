@@ -13,6 +13,7 @@ import (
 	"go.opentelemetry.io/otel/metric"
 
 	"github.com/itsnjstyle27/squirtle/pkg/backoff"
+	"github.com/itsnjstyle27/squirtle/pkg/postgres"
 )
 
 // Message is one outbox row on its way to the broker.
@@ -201,7 +202,7 @@ func (r *Relay) RelayOnce(ctx context.Context) (int, error) {
 			publishErr = fmt.Errorf("publish %d events: %w", len(msgs), err)
 			_, uerr := tx.Exec(ctx,
 				`UPDATE outbox SET attempts = attempts + 1, last_error = $2 WHERE id = ANY($1)`,
-				ids, truncate(err.Error(), 500))
+				ids, postgres.Text(err.Error(), 500))
 			return uerr
 		}
 		if _, err := tx.Exec(ctx,
@@ -232,11 +233,4 @@ func (r *Relay) cleanup(ctx context.Context) error {
 		r.log.DebugContext(ctx, "outbox cleanup", slog.Int64("deleted", tag.RowsAffected()))
 	}
 	return err
-}
-
-func truncate(s string, n int) string {
-	if len(s) <= n {
-		return s
-	}
-	return s[:n]
 }

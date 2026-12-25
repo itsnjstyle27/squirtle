@@ -2,7 +2,6 @@ package httpx
 
 import (
 	"context"
-	"encoding/json"
 	"net/http"
 	"sync"
 	"sync/atomic"
@@ -44,25 +43,15 @@ func (p *Probes) Add(c Check) {
 // the gateway stops routing new requests here before the server closes.
 func (p *Probes) Drain() { p.draining.Store(true) }
 
-// Mount registers both endpoints on any router with a Handle method
-// (http.ServeMux and chi.Router both qualify).
-func (p *Probes) Mount(r interface {
-	Handle(pattern string, h http.Handler)
-},
-) {
-	r.Handle("/healthz", http.HandlerFunc(p.Healthz))
-	r.Handle("/readyz", http.HandlerFunc(p.Readyz))
-}
-
 // Healthz is the liveness probe.
 func (p *Probes) Healthz(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]any{"status": "ok"})
+	writeProbe(w, http.StatusOK, map[string]any{"status": "ok"})
 }
 
 // Readyz runs every check concurrently with a short timeout.
 func (p *Probes) Readyz(w http.ResponseWriter, r *http.Request) {
 	if p.draining.Load() {
-		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"status": "draining"})
+		writeProbe(w, http.StatusServiceUnavailable, map[string]any{"status": "draining"})
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), p.timeout)
@@ -96,12 +85,10 @@ func (p *Probes) Readyz(w http.ResponseWriter, r *http.Request) {
 	if !ready {
 		code, status = http.StatusServiceUnavailable, "not_ready"
 	}
-	writeJSON(w, code, map[string]any{"status": status, "checks": results})
+	writeProbe(w, code, map[string]any{"status": status, "checks": results})
 }
 
-func writeJSON(w http.ResponseWriter, code int, v any) {
-	w.Header().Set("Content-Type", "application/json")
+func writeProbe(w http.ResponseWriter, code int, v any) {
 	w.Header().Set("Cache-Control", "no-store")
-	w.WriteHeader(code)
-	_ = json.NewEncoder(w).Encode(v)
+	WriteJSON(w, code, v)
 }

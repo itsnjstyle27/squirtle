@@ -16,6 +16,7 @@ var (
 	ErrNotFound      = errors.New("not found")
 	ErrHoldNotActive = errors.New("hold is no longer active")
 	ErrBelowReserved = errors.New("on_hand cannot drop below reserved units")
+	ErrInvalidLines  = errors.New("invalid order lines")
 )
 
 // Hold statuses.
@@ -96,12 +97,12 @@ type Line struct {
 // concurrent reservations can never deadlock on each other.
 func NormalizeLines(lines []Line) ([]Line, error) {
 	if len(lines) == 0 {
-		return nil, errors.New("at least one line is required")
+		return nil, fmt.Errorf("%w: at least one is required", ErrInvalidLines)
 	}
 	merged := map[string]int{}
 	for _, l := range lines {
 		if l.ProductID == "" || l.Qty <= 0 || l.Qty > 50 {
-			return nil, fmt.Errorf("invalid line %q x %d", l.ProductID, l.Qty)
+			return nil, fmt.Errorf("%w: %q x %d", ErrInvalidLines, l.ProductID, l.Qty)
 		}
 		merged[l.ProductID] += l.Qty
 	}

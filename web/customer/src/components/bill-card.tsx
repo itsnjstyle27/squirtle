@@ -10,8 +10,8 @@ export function formatAddress(a: Pick<Address, "house" | "floor" | "line" | "lan
   return [a.house, a.floor && `Floor ${a.floor}`, a.line, a.landmark && `Near ${a.landmark}`].filter(Boolean).join(", ");
 }
 
-export function BillCard({ bill, loading, fees }: { bill?: Bill; loading?: boolean; fees?: { delivery_fee_paise: number } }) {
-  if (loading || !bill) return <Skeleton className="h-64 rounded-2xl" />;
+export function BillCard({ bill, fees }: { bill?: Bill; fees?: { delivery_fee_paise: number } }) {
+  if (!bill) return <Skeleton className="h-64 rounded-2xl" />;
   return (
     <section className="rounded-2xl border bg-card p-4 text-sm" aria-labelledby="bill-heading">
       <h2 id="bill-heading" className="mb-3 font-extrabold">

@@ -30,7 +30,8 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
-import { api, ApiError, newIdempotencyKey } from "@/lib/api";
+import { useIdempotencyKey } from "@/hooks/use-idempotency-key";
+import { api, ApiError } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { useCart } from "@/lib/cart";
 import { rupees } from "@/lib/format";
@@ -63,8 +64,7 @@ export function CheckoutView() {
   const [addressOpen, setAddressOpen] = useState(false);
   const [editing, setEditing] = useState<Address | null>(null);
   const [formOpen, setFormOpen] = useState(false);
-  // One Idempotency-Key per checkout attempt: retries and double clicks reuse it.
-  const [idemKey] = useState(newIdempotencyKey);
+  const [idemKey, renewIdemKey] = useIdempotencyKey();
 
   const addresses = useQuery({
     queryKey: ["addresses", user?.id],
@@ -110,8 +110,11 @@ export function CheckoutView() {
       router.push(method === "online" ? `/orders/${order.id}?pay=1` : `/orders/${order.id}`);
     },
     onError: (err) => {
+      renewIdemKey(err);
       if (err instanceof ApiError && err.kind === "store-mismatch") {
         toast.error("That address is served by a different store. Change your location to match it.");
+      } else if (err instanceof ApiError && err.kind === "idempotency-key-reused") {
+        toast.error("Your last try may have gone through. Look at your orders before you place this one.");
       } else {
         toast.error(err instanceof Error ? err.message : "Couldn't place your order");
       }
@@ -325,9 +328,10 @@ export function CheckoutView() {
               className="h-9 w-28"
               value={customTip}
               onChange={(e) => {
-                const v = e.target.value.replace(/\D/g, "").slice(0, 3);
-                setCustomTip(v);
-                setTip(Math.min(Number(v || 0) * 100, options.data?.max_tip_paise ?? 20000));
+                const v = e.target.value.replace(/\D/g, "");
+                const paise = Math.min(Number(v) * 100, options.data?.max_tip_paise ?? 20000);
+                setCustomTip(v && String(paise / 100));
+                setTip(paise);
               }}
             />
           </div>
@@ -335,7 +339,7 @@ export function CheckoutView() {
       </div>
 
       <aside className="flex flex-col gap-4 lg:sticky lg:top-24 lg:self-start">
-        <BillCard bill={bill} loading={!bill} fees={fees} />
+        <BillCard bill={bill} fees={fees} />
 
         <section className="rounded-2xl border bg-card p-4">
           <div className="flex items-start gap-3">

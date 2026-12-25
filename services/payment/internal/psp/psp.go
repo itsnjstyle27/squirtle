@@ -87,34 +87,39 @@ func (p *Provider) Charge(intentID, outcome string) {
 	}()
 }
 
+const maxAttempts = 6
+
 // deliver posts one webhook, retrying non-2xx responses like a real provider.
 func (p *Provider) deliver(ctx context.Context, w domain.Webhook) error {
 	body, err := json.Marshal(w)
 	if err != nil {
 		return err
 	}
-	var lastErr error
-	for attempt := 1; attempt <= 6; attempt++ {
-		reqCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
-		req, err := http.NewRequestWithContext(reqCtx, http.MethodPost, p.WebhookURL, bytes.NewReader(body))
-		if err != nil {
-			cancel()
+	for attempt := 1; ; attempt++ {
+		err := p.post(ctx, body)
+		if err == nil || attempt == maxAttempts {
 			return err
 		}
-		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set(SignatureHeader, Sign(p.Secret, body))
-		resp, err := p.Client.Do(req)
-		if err == nil {
-			_ = resp.Body.Close()
-			if resp.StatusCode < 300 {
-				cancel()
-				return nil
-			}
-			err = fmt.Errorf("status %d", resp.StatusCode)
-		}
-		cancel()
-		lastErr = err
 		backoff.Sleep(ctx, backoff.Jittered(attempt, 500*time.Millisecond, 8*time.Second))
 	}
-	return lastErr
+}
+
+func (p *Provider) post(ctx context.Context, body []byte) error {
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, p.WebhookURL, bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set(SignatureHeader, Sign(p.Secret, body))
+	resp, err := p.Client.Do(req)
+	if err != nil {
+		return err
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode >= 300 {
+		return fmt.Errorf("status %d", resp.StatusCode)
+	}
+	return nil
 }

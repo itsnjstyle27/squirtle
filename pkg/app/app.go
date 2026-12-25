@@ -112,6 +112,25 @@ func (a *App) Go(name string, fn func(ctx context.Context) error) {
 	})
 }
 
+// Every runs fn once per interval until the app stops, for housekeeping such
+// as pruning old rows. A failed run is logged; the next one tries again.
+func (a *App) Every(name string, interval time.Duration, fn func(ctx context.Context) error) {
+	a.Go(name, func(ctx context.Context) error {
+		t := time.NewTicker(interval)
+		defer t.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return nil
+			case <-t.C:
+			}
+			if err := fn(ctx); err != nil && ctx.Err() == nil {
+				a.Log.WarnContext(ctx, name+" failed", slog.Any("error", err))
+			}
+		}
+	})
+}
+
 // OnShutdown registers cleanup that runs after every component has stopped.
 func (a *App) OnShutdown(fn func()) { a.closers = append(a.closers, fn) }
 

@@ -2,6 +2,7 @@
 
 import { ArrowRight, ChevronRight, ShoppingBag, Timer, Trash2 } from "lucide-react";
 import { useRouter } from "next/navigation";
+import { toast } from "sonner";
 import { BillCard } from "@/components/bill-card";
 import { AddToCart } from "@/components/product-card";
 import { Button } from "@/components/ui/button";
@@ -62,8 +63,8 @@ export function CartSheet() {
                     <CartRow key={l.product_id} line={l} />
                   ))}
                 </ul>
-                <BillCard bill={bill} loading={!bill} />
-                <button type="button" onClick={() => clear()} className="flex items-center gap-1 self-start text-xs text-muted-foreground hover:text-destructive">
+                <BillCard bill={bill} />
+                <button type="button" onClick={() => clear().catch((e: Error) => toast.error(e.message))} className="flex items-center gap-1 self-start text-xs text-muted-foreground hover:text-destructive">
                   <Trash2 className="size-3.5" /> Clear cart
                 </button>
               </div>

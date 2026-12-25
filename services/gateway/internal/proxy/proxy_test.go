@@ -40,7 +40,7 @@ func TestMatchUsesLongestPrefixAndWholeSegments(t *testing.T) {
 		"/internal/psp/webhook":            "",
 	}
 	for path, want := range cases {
-		r, _, ok := rt.Match(path)
+		r, ok := rt.Match(path)
 		if got := map[bool]string{true: r.Upstream, false: ""}[ok]; got != want {
 			t.Errorf("%s -> %q, want %q", path, got, want)
 		}

@@ -49,7 +49,7 @@ func RequireUser(next http.Handler) http.Handler {
 	})
 }
 
-// RequireRole allows only callers with the given role (use after RequireUser).
+// RequireRole is RequireUser that also demands the given role.
 func RequireRole(role string) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return RequireUser(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

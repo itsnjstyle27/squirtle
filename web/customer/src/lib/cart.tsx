@@ -76,7 +76,11 @@ export function CartProvider({ children }: { children: ReactNode }) {
     meta: { silent: true },
   });
 
-  const mutation = useMutation({
+  // While more clicks wait for their answer, the server's cart is out of date.
+  const isLastClick = () => qc.isMutating({ mutationKey: ["cart"] }) === 1;
+  const { mutate } = useMutation({
+    mutationKey: ["cart"],
+    scope: { id: "cart" }, // one at a time, so the last click is also the last to reach the server
     mutationFn: ({ productId, qty }: { productId: string; qty: number; product: CartProduct }) =>
       api<Cart>(`/v1/cart/items/${encodeURIComponent(productId)}?store_id=${storeId}`, { method: "PUT", json: { qty } }),
     meta: { silent: true },
@@ -107,7 +111,10 @@ export function CartProvider({ children }: { children: ReactNode }) {
       return { previous };
     },
     onError: (err, vars, ctx) => {
-      qc.setQueryData(key, ctx?.previous);
+      if (isLastClick()) {
+        qc.setQueryData(key, ctx?.previous);
+        qc.invalidateQueries({ queryKey: key });
+      }
       if (err instanceof ApiError && err.kind === "max-per-order") {
         toast.info(`You can add at most ${err.problem.max_per_order} of ${vars.product.name} per order`);
       } else if (err instanceof ApiError && err.kind === "insufficient-stock") {
@@ -118,13 +125,14 @@ export function CartProvider({ children }: { children: ReactNode }) {
         toast.error(err instanceof Error ? err.message : "Couldn't update your cart");
       }
     },
-    onSuccess: (cart) => qc.setQueryData(key, cart),
+    onSuccess: (cart) => {
+      if (isLastClick()) qc.setQueryData(key, cart);
+    },
   });
 
   const cart = query.data ?? null;
   const qtyOf = useCallback((id: string) => cart?.items.find((l) => l.product_id === id)?.qty ?? 0, [cart]);
 
-  const { mutate } = mutation;
   const setQty = useCallback<CartContextValue["setQty"]>(
     (product, qty) => {
       const run = () => mutate({ productId: product.id, qty: Math.max(0, qty), product });

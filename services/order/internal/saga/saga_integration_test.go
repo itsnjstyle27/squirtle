@@ -8,6 +8,7 @@ import (
 	"log"
 	"log/slog"
 	"os"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -347,7 +348,7 @@ func TestUserCancelAfterPaymentRefundsAndReleases(t *testing.T) {
 	id := e.toPaymentPending(t)
 	e.event(t, id, "PaymentSucceeded", nil)
 	o, _ := e.saga.Store.Get(context.Background(), e.pool, id)
-	if _, err := e.saga.Cancel(context.Background(), id, o.UserID); err != nil {
+	if err := e.saga.Cancel(context.Background(), id, o.UserID); err != nil {
 		t.Fatal(err)
 	}
 	e.drain(t)
@@ -364,7 +365,7 @@ func TestCancelBeforeReserveCompletes(t *testing.T) {
 	e := newEnv(t)
 	id := e.place(t)
 	o, _ := e.saga.Store.Get(context.Background(), e.pool, id)
-	if _, err := e.saga.Cancel(context.Background(), id, o.UserID); err != nil {
+	if err := e.saga.Cancel(context.Background(), id, o.UserID); err != nil {
 		t.Fatal(err)
 	}
 	e.drain(t)
@@ -412,6 +413,10 @@ func TestPickerStockoutRefundsMissingItems(t *testing.T) {
 	expect(t, e2.status(t, id2), domain.Cancelled)
 	if e2.pay.refunded() != 30000 {
 		t.Fatalf("nothing picked: refunded %d, want 30000", e2.pay.refunded())
+	}
+	// The shelf was empty, so the units must not go back on sale.
+	if e2.inv.called("commit") != 1 || e2.inv.called("release") != 0 {
+		t.Fatalf("nothing picked: commit=%d release=%d, want 1 and 0", e2.inv.called("commit"), e2.inv.called("release"))
 	}
 }
 
@@ -503,7 +508,7 @@ func TestCashOnDeliveryCancelReleasesWithoutRefund(t *testing.T) {
 	id := e.placeWith(t, domain.PayCOD)
 	e.drain(t)
 	o := e.order(t, id)
-	if _, err := e.saga.Cancel(context.Background(), id, o.UserID); err != nil {
+	if err := e.saga.Cancel(context.Background(), id, o.UserID); err != nil {
 		t.Fatal(err)
 	}
 	e.drain(t)
@@ -524,7 +529,10 @@ func TestIssueReportRefundsEachItemOnce(t *testing.T) {
 		t.Fatalf("before delivery: %v", err)
 	}
 	e.deliver(t, id)
-	if err := e.saga.ReportIssue(ctx, id, user, "damaged", "milk packet leaked", []IssueItem{{ProductID: "a", Qty: 1}}); err != nil {
+	if err := e.saga.ReportIssue(ctx, id, user, "damaged", strings.Repeat("घ", 281), []IssueItem{{ProductID: "a", Qty: 1}}); !errors.Is(err, ErrIssueNote) {
+		t.Fatalf("note too long: %v", err)
+	}
+	if err := e.saga.ReportIssue(ctx, id, user, "damaged", strings.Repeat("घ", 280), []IssueItem{{ProductID: "a", Qty: 1}}); err != nil {
 		t.Fatal(err)
 	}
 	e.drain(t)

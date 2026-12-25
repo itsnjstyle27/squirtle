@@ -1,6 +1,7 @@
 "use client";
 
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from "react";
+import { useNow } from "@/hooks/use-now";
 import { api, configureAuth } from "./api";
 import { createPersistedStore, usePersisted } from "./persisted";
 import type { User } from "./types";
@@ -10,7 +11,7 @@ import type { User } from "./types";
 
 type Session = { token: string; user: User; expiresAt: number } | null;
 
-const sessionStore = createPersistedStore<Session>("squirtle.session", null);
+export const sessionStore = createPersistedStore<Session>("squirtle.session", null);
 
 function currentToken(): string | null {
   const s = sessionStore.get();
@@ -18,7 +19,27 @@ function currentToken(): string | null {
   return s.token;
 }
 
-configureAuth(currentToken, () => sessionStore.set(null));
+configureAuth(currentToken, logout);
+
+async function requestCode(email: string) {
+  const res = await api<{ dev_code?: string }>("/v1/auth/otp", { method: "POST", json: { email } });
+  return { devCode: res.dev_code };
+}
+
+async function verify(email: string, code: string) {
+  const res = await api<{ access_token: string; expires_in: number; user: User }>("/v1/auth/verify", { method: "POST", json: { email, code } });
+  sessionStore.set({ token: res.access_token, user: res.user, expiresAt: Date.now() + res.expires_in * 1000 });
+  return res.user;
+}
+
+function logout() {
+  sessionStore.set(null);
+}
+
+function updateUser(user: User) {
+  const s = sessionStore.get();
+  if (s) sessionStore.set({ ...s, user });
+}
 
 type AuthContextValue = {
   user: User | null;
@@ -38,35 +59,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const session = usePersisted(sessionStore);
   const [loginOpen, setLoginOpen] = useState(false);
   const [afterLogin, setAfterLogin] = useState<(() => void) | null>(null);
-  const [now, setNow] = useState(() => Date.now());
-
-  useEffect(() => {
-    const t = setInterval(() => setNow(Date.now()), 60_000);
-    return () => clearInterval(t);
-  }, []);
-
+  const now = useNow(60_000);
   const user = session && session.expiresAt > now ? session.user : null;
-
-  const requestCode = useCallback(async (email: string) => {
-    const res = await api<{ sent: boolean; dev_code?: string }>("/v1/auth/otp", { method: "POST", json: { email } });
-    return { devCode: res.dev_code };
-  }, []);
-
-  const verify = useCallback(async (email: string, code: string) => {
-    const res = await api<{ access_token: string; expires_in: number; user: User }>("/v1/auth/verify", {
-      method: "POST",
-      json: { email, code },
-    });
-    sessionStore.set({ token: res.access_token, user: res.user, expiresAt: Date.now() + res.expires_in * 1000 });
-    return res.user;
-  }, []);
-
-  const logout = useCallback(() => sessionStore.set(null), []);
-
-  const updateUser = useCallback((next: User) => {
-    const s = sessionStore.get();
-    if (s) sessionStore.set({ ...s, user: next });
-  }, []);
 
   const openLogin = useCallback((onSuccess?: () => void) => {
     setAfterLogin(() => onSuccess ?? null);
@@ -84,7 +78,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const value = useMemo(
     () => ({ user, requestCode, verify, logout, updateUser, loginOpen, openLogin, closeLogin }),
-    [user, requestCode, verify, logout, updateUser, loginOpen, openLogin, closeLogin],
+    [user, loginOpen, openLogin, closeLogin],
   );
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }

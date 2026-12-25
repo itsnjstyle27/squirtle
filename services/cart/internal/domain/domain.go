@@ -152,7 +152,14 @@ func (s *Service) SetQty(ctx context.Context, userID, storeID, productID string,
 		}
 		present := slices.ContainsFunc(lines, func(l Line) bool { return l.ProductID == productID })
 		if !present && len(lines) >= MaxLines {
-			return Cart{}, ErrTooManyLines
+			// Products no longer sold are hidden from the cart, so they do not count.
+			cart, err := s.Get(ctx, userID, storeID)
+			if err != nil {
+				return Cart{}, err
+			}
+			if len(cart.Items) >= MaxLines {
+				return Cart{}, ErrTooManyLines
+			}
 		}
 		products, err := s.Catalog.Products(ctx, []string{productID})
 		if err != nil {

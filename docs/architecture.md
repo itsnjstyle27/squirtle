@@ -140,7 +140,7 @@ stateDiagram-v2
   PAID --> PICKING: hold confirmed → OrderConfirmed
   PAID --> CANCELLED: user, or hold lost (refund)
   PICKING --> PACKED: OrderPacked → commit hold
-  PICKING --> CANCELLED: user, or every item missing (release, refund)
+  PICKING --> CANCELLED: user (release, refund), or every item missing (commit hold, refund)
   PACKED --> RIDER_ASSIGNED: RiderAssigned
   RIDER_ASSIGNED --> OUT_FOR_DELIVERY: DeliveryStarted
   OUT_FOR_DELIVERY --> DELIVERED: OrderDelivered

@@ -73,8 +73,11 @@ func main() {
 			Client: &http.Client{Timeout: 5 * time.Second, Transport: otelhttp.NewTransport(http.DefaultTransport)},
 		}
 
+		idem := idempotency.NewPGStore(pool)
+		a.Every("prune idempotency keys", time.Hour, idem.Prune)
+
 		router := httpx.NewRouter(a.Log)
-		(&api.HTTP{Store: st, PSP: provider, Secret: secret, Idem: idempotency.NewPGStore(pool), Log: a.Log, Webhooks: webhooks}).Routes(router)
+		(&api.HTTP{Store: st, PSP: provider, Secret: secret, Idem: idem, Log: a.Log, Webhooks: webhooks}).Routes(router)
 		a.ServeHTTP(router)
 
 		gs := grpcx.NewServer(a.Log)

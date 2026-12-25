@@ -3,17 +3,14 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { API_URL } from "./api";
-import { useAuth } from "./auth";
-import { createPersistedStore } from "./persisted";
+import { sessionStore, useAuth } from "./auth";
 
 // Live updates over Server-Sent Events from the notification service. We
 // read the stream with fetch() instead of EventSource because EventSource
 // cannot send an Authorization header (and tokens don't belong in URLs).
 
-export type LiveEvent = { id?: string; type: string; data: Record<string, unknown> };
+type LiveEvent = { id?: string; type: string; data: Record<string, unknown> };
 type Listener = (e: LiveEvent) => void;
-
-const sessionStore = createPersistedStore<{ token: string } | null>("squirtle.session", null);
 
 /** Parses an SSE byte stream, calling onEvent per message. Resolves when the stream ends. */
 async function readStream(res: Response, onEvent: (e: LiveEvent) => void, onId: (id: string) => void) {
@@ -50,15 +47,14 @@ async function readStream(res: Response, onEvent: (e: LiveEvent) => void, onId: 
   }
 }
 
-const LiveContext = createContext<{ subscribe: (l: Listener) => () => void; connected: boolean } | null>(null);
+const LiveContext = createContext<Set<Listener>>(new Set());
 
 export function LiveProvider({ path, children }: { path: string; children: ReactNode }) {
-  const { user } = useAuth();
-  const listeners = useRef(new Set<Listener>());
-  const [connected, setConnected] = useState(false);
+  const userId = useAuth().user?.id;
+  const [listeners] = useState(() => new Set<Listener>());
 
   useEffect(() => {
-    if (!user) return;
+    if (!userId) return;
     const ctl = new AbortController();
     let lastId: string | null = null;
     let attempt = 0;
@@ -73,16 +69,14 @@ export function LiveProvider({ path, children }: { path: string; children: React
           const res = await fetch(API_URL + path, { headers, signal: ctl.signal, cache: "no-store" });
           if (!res.ok || !res.body) throw new Error(`stream ${res.status}`);
           attempt = 0;
-          setConnected(true);
           await readStream(
             res,
-            (e) => listeners.current.forEach((l) => l(e)),
+            (e) => listeners.forEach((l) => l(e)),
             (id) => (lastId = id),
           );
         } catch {
           // fall through to reconnect
         }
-        setConnected(false);
         if (ctl.signal.aborted) return;
         attempt++;
         const wait = Math.min(15000, 500 * 2 ** attempt) * (0.5 + Math.random() / 2);
@@ -90,28 +84,24 @@ export function LiveProvider({ path, children }: { path: string; children: React
       }
     })();
     return () => ctl.abort();
-  }, [user, path]);
+  }, [userId, path, listeners]);
 
-  const subscribe = (l: Listener) => {
-    listeners.current.add(l);
-    return () => {
-      listeners.current.delete(l);
-    };
-  };
-  return <LiveContext.Provider value={{ subscribe, connected }}>{children}</LiveContext.Provider>;
+  return <LiveContext.Provider value={listeners}>{children}</LiveContext.Provider>;
 }
 
-export function useLiveEvents(handler: Listener) {
-  const ctx = useContext(LiveContext);
+function useLiveEvents(handler: Listener) {
+  const listeners = useContext(LiveContext);
   const ref = useRef(handler);
   useEffect(() => {
     ref.current = handler;
   });
-  useEffect(() => ctx?.subscribe((e) => ref.current(e)), [ctx]);
-}
-
-export function useLiveConnected(): boolean {
-  return useContext(LiveContext)?.connected ?? false;
+  useEffect(() => {
+    const listener: Listener = (e) => ref.current(e);
+    listeners.add(listener);
+    return () => {
+      listeners.delete(listener);
+    };
+  }, [listeners]);
 }
 
 export type RiderPosition = { lat: number; lng: number; progress: number; eta_seconds: number };

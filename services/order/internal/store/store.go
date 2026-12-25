@@ -19,6 +19,7 @@ import (
 	"github.com/itsnjstyle27/squirtle/pkg/events"
 	"github.com/itsnjstyle27/squirtle/pkg/kafka"
 	"github.com/itsnjstyle27/squirtle/pkg/outbox"
+	"github.com/itsnjstyle27/squirtle/pkg/postgres"
 	"github.com/itsnjstyle27/squirtle/services/order/internal/domain"
 )
 
@@ -60,7 +61,7 @@ func scanOrder(row pgx.Row) (domain.Order, error) {
 		&o.CouponDiscountPaise, &o.TipPaise, &o.PaymentMethod, &o.Instructions, &o.DeliveryNote,
 		&o.Address.House, &o.Address.Floor, &o.Address.Landmark, &o.Address.ReceiverName, &o.Address.ReceiverPhone,
 		&rating, &riderRating, &ratingComment, &ratedAt, &o.ItemDiscountPaise)
-	if errors.Is(err, pgx.ErrNoRows) {
+	if postgres.IsNotFound(err) {
 		return o, ErrNotFound
 	}
 	if riderID != nil {
@@ -190,17 +191,25 @@ func (s *Store) Lock(ctx context.Context, tx pgx.Tx, id string) (domain.Order, e
 	return o, err
 }
 
-func (s *Store) loadItems(ctx context.Context, q DBTX, o *domain.Order) error {
+// loadItems fills in the items of all the given orders with one query.
+func (s *Store) loadItems(ctx context.Context, q DBTX, orders ...*domain.Order) error {
+	byID := make(map[string]*domain.Order, len(orders))
+	ids := make([]string, len(orders))
+	for i, o := range orders {
+		byID[o.ID], ids[i] = o, o.ID
+	}
 	rows, err := q.Query(ctx, `
-		SELECT product_id, name, unit, emoji, unit_price_paise, qty, picked_qty
-		FROM order_items WHERE order_id = $1 ORDER BY name`, o.ID)
+		SELECT order_id, product_id, name, unit, emoji, unit_price_paise, qty, picked_qty
+		FROM order_items WHERE order_id = ANY($1) ORDER BY name`, ids)
 	if err != nil {
 		return err
 	}
-	o.Items, err = pgx.CollectRows(rows, func(r pgx.CollectableRow) (domain.Line, error) {
-		var l domain.Line
-		err := r.Scan(&l.ProductID, &l.Name, &l.Unit, &l.Emoji, &l.UnitPricePaise, &l.Qty, &l.PickedQty)
-		return l, err
+	var orderID string
+	var l domain.Line
+	_, err = pgx.ForEachRow(rows, []any{&orderID, &l.ProductID, &l.Name, &l.Unit, &l.Emoji, &l.UnitPricePaise, &l.Qty, &l.PickedQty}, func() error {
+		o := byID[orderID]
+		o.Items = append(o.Items, l)
+		return nil
 	})
 	return err
 }
@@ -242,11 +251,18 @@ func nonNil(s []string) []string {
 	return s
 }
 
+// LockUser makes a user's orders go through one at a time until tx ends, so
+// two placed at once cannot both count as the first.
+func (s *Store) LockUser(ctx context.Context, tx pgx.Tx, userID string) error {
+	_, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, userID)
+	return err
+}
+
 // CountLiveOrders counts a user's orders that went through or are going
 // through (not cancelled or failed). Zero means the next order is their first.
-func (s *Store) CountLiveOrders(ctx context.Context, userID string) (int, error) {
+func (s *Store) CountLiveOrders(ctx context.Context, q DBTX, userID string) (int, error) {
 	var n int
-	err := s.DB.QueryRow(ctx, `
+	err := q.QueryRow(ctx, `
 		SELECT count(*) FROM orders WHERE user_id = $1 AND status NOT IN ('CANCELLED', 'PAYMENT_FAILED')`, userID).Scan(&n)
 	return n, err
 }
@@ -260,6 +276,9 @@ func (s *Store) Rate(ctx context.Context, orderID, userID string, r domain.Ratin
 		UPDATE orders SET rating = $3, rider_rating = $4, rating_comment = $5, rated_at = now()
 		WHERE id = $1 AND user_id = $2 AND status = 'DELIVERED' AND rated_at IS NULL`,
 		orderID, userID, r.Stars, r.RiderStars, r.Comment)
+	if postgres.IsNotFound(err) {
+		return ErrNotFound
+	}
 	if err != nil {
 		return err
 	}
@@ -313,12 +332,11 @@ func (s *Store) list(ctx context.Context, where string, args ...any) ([]domain.O
 	if err != nil {
 		return nil, err
 	}
+	orders := make([]*domain.Order, len(list))
 	for i := range list {
-		if err := s.loadItems(ctx, s.DB, &list[i]); err != nil {
-			return nil, err
-		}
+		orders[i] = &list[i]
 	}
-	return list, nil
+	return list, s.loadItems(ctx, s.DB, orders...)
 }
 
 // Stats counts orders by status.
@@ -483,13 +501,10 @@ func (s *Store) CompleteTask(ctx context.Context, tx pgx.Tx, id int64) error {
 
 // RetryTask schedules another attempt after delay.
 func (s *Store) RetryTask(ctx context.Context, id int64, delay time.Duration, cause string) error {
-	if len(cause) > 500 {
-		cause = cause[:500]
-	}
 	_, err := s.DB.Exec(ctx, `
 		UPDATE saga_tasks SET locked_until = NULL, next_attempt_at = now() + make_interval(secs => $2),
 		       last_error = $3, updated_at = now()
-		WHERE id = $1`, id, delay.Seconds(), cause)
+		WHERE id = $1`, id, delay.Seconds(), postgres.Text(cause, 500))
 	return err
 }
 

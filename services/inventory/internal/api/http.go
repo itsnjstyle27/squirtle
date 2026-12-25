@@ -81,11 +81,12 @@ func (h *HTTP) stock(w http.ResponseWriter, r *http.Request) {
 	if raw := r.URL.Query().Get("product_ids"); raw != "" {
 		ids = strings.Split(raw, ",")
 	}
-	if ok, err := h.Store.StoreExists(r.Context(), storeID); err != nil || !ok {
-		if err != nil {
-			h.fail(w, r, err)
-			return
-		}
+	ok, err := h.Store.StoreExists(r.Context(), storeID)
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	if !ok {
 		problem.Write(w, r, problem.New(http.StatusNotFound, "unknown store"))
 		return
 	}

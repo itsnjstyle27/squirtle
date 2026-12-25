@@ -1,6 +1,10 @@
 package domain
 
-import "testing"
+import (
+	"strings"
+	"testing"
+	"unicode/utf8"
+)
 
 func TestNormalize(t *testing.T) {
 	q := Query{Search: "  MiLK  ", IDs: []string{"a", " a ", "", "b"}, Limit: 10_000, Sort: "bogus"}.Normalize()
@@ -21,5 +25,19 @@ func TestSectionsKeepDisplayOrder(t *testing.T) {
 	})
 	if len(got) != 2 || got[0].Name != "Grocery" || len(got[0].CategoryIDs) != 2 || got[1].CategoryIDs[0] != "sm" {
 		t.Fatalf("got %+v", got)
+	}
+}
+
+// Local names are typed in many scripts, and Postgres refuses text that is not
+// valid UTF-8.
+func TestNormalizeTermIsAlwaysValidText(t *testing.T) {
+	for _, in := range []string{strings.Repeat("दूध ", 30), "mil\xffk", "mil\x00k"} {
+		got := NormalizeTerm(in)
+		if !utf8.ValidString(got) || strings.ContainsRune(got, 0) || utf8.RuneCountInString(got) > MaxSearchLen {
+			t.Errorf("NormalizeTerm(%q) = %q", in, got)
+		}
+	}
+	if got := NormalizeTerm("  Doodh "); got != "doodh" {
+		t.Errorf("got %q", got)
 	}
 }

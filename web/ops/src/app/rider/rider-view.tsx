@@ -10,12 +10,10 @@ import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { api } from "@/lib/api";
 import { doorAddress, INSTRUCTION_LABELS, rupees, shortId } from "@/lib/format";
-import { useLive } from "@/lib/live";
-import { ALL_STORES, useSession, useStoresQueryFn } from "@/lib/session";
+import { useLive, useRiderPings, type Ping } from "@/lib/live";
+import { ALL_STORES, useSession, useStores } from "@/lib/session";
 import type { Delivery, PickTask, Rider } from "@/lib/types";
 import { cn } from "@/lib/utils";
-
-type Ping = { lat: number; lng: number; progress: number; eta: number };
 
 /**
  * The delivery partner's app, simulated: pick a rider and run their trip.
@@ -26,9 +24,8 @@ export function RiderApp() {
   const { storeId } = useSession();
   const qc = useQueryClient();
   const [riderId, setRiderId] = useState<string | null>(null);
-  const [ping, setPing] = useState<Ping | null>(null);
-  const stores = useQuery({ queryKey: ["stores"], queryFn: useStoresQueryFn(), staleTime: Infinity });
-  const store = stores.data?.find((s) => s.id === storeId);
+  const pings = useRiderPings();
+  const store = useStores().data?.find((s) => s.id === storeId);
   const riders = useQuery({
     queryKey: ["riders", storeId],
     queryFn: () => api<{ riders: Rider[] }>(`/v1/ops/riders?store_id=${storeId}`).then((r) => r.riders),
@@ -49,13 +46,7 @@ export function RiderApp() {
     qc.invalidateQueries({ queryKey: ["deliveries", storeId] });
   };
   useLive((e) => {
-    if (e.type === "RiderLocationUpdated") {
-      if (String(e.data.rider_id) === riderId) {
-        setPing({ lat: Number(e.data.lat), lng: Number(e.data.lng), progress: Number(e.data.progress), eta: Number(e.data.eta_seconds) });
-      }
-      return;
-    }
-    refresh();
+    if (e.type !== "RiderLocationUpdated") refresh();
   });
 
   if (storeId === ALL_STORES) {
@@ -72,10 +63,7 @@ export function RiderApp() {
           <button
             key={r.id}
             type="button"
-            onClick={() => {
-              setRiderId(r.id);
-              setPing(null);
-            }}
+            onClick={() => setRiderId(r.id)}
             className={cn("flex items-center gap-3 rounded-xl border bg-card p-3 text-left hover:bg-muted", riderId === r.id && "border-primary bg-accent/60")}
           >
             <span className="flex size-10 items-center justify-center rounded-full bg-accent text-xl" aria-hidden="true">
@@ -98,7 +86,7 @@ export function RiderApp() {
         ) : !trip.data ? (
           <Skeleton className="h-80 rounded-2xl" />
         ) : (
-          <Trip rider={rider} task={trip.data} ping={ping} store={store} onChange={refresh} />
+          <Trip key={orderId} rider={rider} task={trip.data} ping={pings[orderId] ?? null} store={store} onChange={refresh} />
         )}
       </section>
     </div>
@@ -131,17 +119,13 @@ function Trip({
       toast.success("Trip started. Ride safe!");
       onChange();
     },
-    onError: (e) => toast.error(e instanceof Error ? e.message : "Could not start the trip"),
   });
   const deliver = useMutation({
     mutationFn: () => api(`/v1/ops/deliveries/${task.order_id}/deliver`, { method: "POST", json: { code, cash_collected: cash } }),
     onSuccess: () => {
       toast.success("Delivered. Great job!");
-      setCode("");
-      setCash(false);
       onChange();
     },
-    onError: (e) => toast.error(e instanceof Error ? e.message : "Could not hand over"),
   });
 
   const markers: MapMarker[] = [
