@@ -5,7 +5,6 @@ import { ThemeProvider } from "next-themes";
 import { useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { Toaster } from "@/components/ui/sonner";
-import { TooltipProvider } from "@/components/ui/tooltip";
 import { ApiError } from "@/lib/api";
 import { AuthProvider } from "@/lib/auth";
 import { LocationProvider } from "@/lib/location";
@@ -40,15 +39,13 @@ export function Providers({ children }: { children: ReactNode }) {
   return (
     <ThemeProvider attribute="class" defaultTheme="system" enableSystem disableTransitionOnChange>
       <QueryClientProvider client={client}>
-        <TooltipProvider delayDuration={300}>
-          <AuthProvider>
-            <LocationProvider>
-              <CartProvider>
-                <LiveProvider path="/v1/events/stream">{children}</LiveProvider>
-              </CartProvider>
-            </LocationProvider>
-          </AuthProvider>
-        </TooltipProvider>
+        <AuthProvider>
+          <LocationProvider>
+            <CartProvider>
+              <LiveProvider path="/v1/events/stream">{children}</LiveProvider>
+            </CartProvider>
+          </LocationProvider>
+        </AuthProvider>
         <Toaster position="top-center" richColors closeButton />
       </QueryClientProvider>
     </ThemeProvider>

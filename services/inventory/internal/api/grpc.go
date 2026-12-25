@@ -66,10 +66,7 @@ func (g *GRPC) ReserveStock(ctx context.Context, req *inventoryv1.ReserveStockRe
 	}
 	res, err := g.Store.Reserve(ctx, req.GetOrderId(), req.GetStoreId(), lines)
 	if err != nil {
-		if _, verr := domain.NormalizeLines(lines); verr != nil {
-			return nil, status.Error(codes.InvalidArgument, verr.Error())
-		}
-		return nil, g.internal(ctx, err)
+		return nil, g.mapErr(ctx, err)
 	}
 	if !res.Reserved {
 		g.count(ctx, "insufficient")
@@ -134,6 +131,8 @@ func (g *GRPC) mapErr(ctx context.Context, err error) error {
 		return status.Error(codes.NotFound, "hold not found")
 	case errors.Is(err, domain.ErrHoldNotActive):
 		return status.Error(codes.FailedPrecondition, err.Error())
+	case errors.Is(err, domain.ErrInvalidLines):
+		return status.Error(codes.InvalidArgument, err.Error())
 	default:
 		return g.internal(ctx, err)
 	}

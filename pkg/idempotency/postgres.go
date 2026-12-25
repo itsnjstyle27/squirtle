@@ -100,8 +100,11 @@ func (s *PGStore) Release(ctx context.Context, scope, key string) error {
 	return nil
 }
 
-// Prune deletes keys older than retention (24h is the usual promise).
-func (s *PGStore) Prune(ctx context.Context, retention time.Duration) error {
+// retention is how long a key is remembered (24h is the usual promise).
+const retention = 24 * time.Hour
+
+// Prune deletes keys older than retention. Run it periodically.
+func (s *PGStore) Prune(ctx context.Context) error {
 	_, err := s.pool.Exec(ctx,
 		`DELETE FROM idempotency_keys WHERE created_at < now() - make_interval(secs => $1)`, retention.Seconds())
 	return err

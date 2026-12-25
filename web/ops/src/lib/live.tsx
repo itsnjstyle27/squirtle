@@ -6,7 +6,7 @@ import { sessionStore } from "./session";
 
 // Staff live feed over SSE (read with fetch so we can send the bearer token).
 
-export type LiveEvent = { type: string; data: Record<string, unknown> };
+type LiveEvent = { type: string; data: Record<string, unknown> };
 type Listener = (e: LiveEvent) => void;
 
 async function readStream(res: Response, onEvent: (e: LiveEvent) => void) {
@@ -38,12 +38,11 @@ async function readStream(res: Response, onEvent: (e: LiveEvent) => void) {
 
 const LiveContext = createContext<{ subscribe: (l: Listener) => () => void; connected: boolean } | null>(null);
 
-export function LiveProvider({ storeId, enabled, children }: { storeId: string | null; enabled: boolean; children: ReactNode }) {
+export function LiveProvider({ storeId, children }: { storeId: string | null; children: ReactNode }) {
   const listeners = useRef(new Set<Listener>());
   const [connected, setConnected] = useState(false);
 
   useEffect(() => {
-    if (!enabled) return;
     const ctl = new AbortController();
     let attempt = 0;
     (async () => {
@@ -55,6 +54,7 @@ export function LiveProvider({ storeId, enabled, children }: { storeId: string |
             signal: ctl.signal,
             cache: "no-store",
           });
+          if (res.status === 401) return sessionStore.set(null);
           if (!res.ok || !res.body) throw new Error(String(res.status));
           attempt = 0;
           setConnected(true);
@@ -69,7 +69,7 @@ export function LiveProvider({ storeId, enabled, children }: { storeId: string |
       }
     })();
     return () => ctl.abort();
-  }, [storeId, enabled]);
+  }, [storeId]);
 
   const subscribe = (l: Listener) => {
     listeners.current.add(l);
@@ -91,4 +91,17 @@ export function useLive(handler: Listener) {
 
 export function useLiveConnected() {
   return useContext(LiveContext)?.connected ?? false;
+}
+
+export type Ping = { lat: number; lng: number; progress: number; eta: number };
+
+/** Riders' latest positions by order, so a new trip never shows the last one's. */
+export function useRiderPings(): Record<string, Ping> {
+  const [pings, setPings] = useState<Record<string, Ping>>({});
+  useLive(({ type, data: d }) => {
+    if (type !== "RiderLocationUpdated") return;
+    const ping = { lat: Number(d.lat), lng: Number(d.lng), progress: Number(d.progress), eta: Number(d.eta_seconds) };
+    setPings((p) => ({ ...p, [String(d.order_id)]: ping }));
+  });
+  return pings;
 }

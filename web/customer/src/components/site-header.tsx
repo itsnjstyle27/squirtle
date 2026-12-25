@@ -88,7 +88,7 @@ function SearchBox() {
   const [open, setOpen] = useState(false);
   const debounced = useDebounced(value, 250);
   const [hintIndex, setHintIndex] = useState(0);
-  const lastPushed = useRef(value);
+  const searchTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const box = useRef<HTMLDivElement>(null);
   const { recent, remember, clear } = useRecentSearches();
   const suggest = useSuggest(open ? debounced : "");
@@ -99,19 +99,20 @@ function SearchBox() {
     return () => clearInterval(t);
   }, []);
 
-  // Live results: navigate when the debounced text changes (not on every keystroke).
-  useEffect(() => {
-    const q = debounced.trim();
-    if (q === lastPushed.current.trim()) return;
-    lastPushed.current = debounced;
-    if (q) {
-      const url = `/search?q=${encodeURIComponent(q)}`;
+  useEffect(() => () => clearTimeout(searchTimer.current), []);
+
+  // Live results: search shortly after the last keystroke.
+  const type = (text: string) => {
+    setValue(text);
+    setOpen(true);
+    clearTimeout(searchTimer.current);
+    searchTimer.current = setTimeout(() => {
+      const q = text.trim();
+      const url = q ? `/search?q=${encodeURIComponent(q)}` : "/search";
       if (onSearchPage) router.replace(url);
-      else router.push(url);
-    } else if (onSearchPage) {
-      router.replace("/search");
-    }
-  }, [debounced, onSearchPage, router]);
+      else if (q) router.push(url);
+    }, 250);
+  };
 
   // Close the dropdown on an outside click.
   useEffect(() => {
@@ -122,14 +123,14 @@ function SearchBox() {
     return () => document.removeEventListener("mousedown", onDown);
   }, []);
 
-  const go = (url: string, term?: string) => {
-    if (term) remember(term);
+  const go = (url: string, term: string) => {
+    clearTimeout(searchTimer.current); // or the live search would navigate away again
+    remember(term);
     setOpen(false);
     router.push(url);
   };
   const searchFor = (term: string) => {
     setValue(term);
-    lastPushed.current = term;
     go(`/search?q=${encodeURIComponent(term)}`, term);
   };
   const typing = value.trim().length > 0;
@@ -150,10 +151,7 @@ function SearchBox() {
         <Input
           type="search"
           value={value}
-          onChange={(e) => {
-            setValue(e.target.value);
-            setOpen(true);
-          }}
+          onChange={(e) => type(e.target.value)}
           onFocus={() => setOpen(true)}
           onKeyDown={(e) => {
             if (e.key === "Escape") setOpen(false);
@@ -168,10 +166,7 @@ function SearchBox() {
         {value && (
           <button
             type="button"
-            onClick={() => {
-              setValue("");
-              setOpen(true);
-            }}
+            onClick={() => type("")}
             className="absolute top-1/2 right-2 rounded p-1 text-muted-foreground hover:text-foreground"
             aria-label="Clear search"
           >

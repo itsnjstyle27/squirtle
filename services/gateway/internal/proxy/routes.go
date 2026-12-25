@@ -5,6 +5,7 @@ package proxy
 
 import (
 	"cmp"
+	"errors"
 	"net/url"
 	"slices"
 	"strings"
@@ -79,24 +80,19 @@ func NewRouter(table []Route, upstreams map[string]*url.URL) (*Router, error) {
 	slices.SortFunc(routes, func(a, b Route) int { return cmp.Compare(len(b.Prefix), len(a.Prefix)) })
 	for _, r := range routes {
 		if upstreams[r.Upstream] == nil {
-			return nil, &MissingUpstreamError{Name: r.Upstream}
+			return nil, errors.New("no URL configured for upstream " + r.Upstream)
 		}
 	}
 	return &Router{routes: routes, urls: upstreams}, nil
 }
 
-// MissingUpstreamError means a route names a service with no URL configured.
-type MissingUpstreamError struct{ Name string }
-
-func (e *MissingUpstreamError) Error() string { return "no URL configured for upstream " + e.Name }
-
 // Match returns the route for path. A prefix matches whole path segments
 // only: "/v1/orders" matches "/v1/orders/123" but not "/v1/ordersx".
-func (rt *Router) Match(path string) (Route, *url.URL, bool) {
+func (rt *Router) Match(path string) (Route, bool) {
 	for _, r := range rt.routes {
 		if path == r.Prefix || strings.HasPrefix(path, r.Prefix+"/") {
-			return r, rt.urls[r.Upstream], true
+			return r, true
 		}
 	}
-	return Route{}, nil, false
+	return Route{}, false
 }

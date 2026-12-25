@@ -125,7 +125,8 @@ func (s *Saga) onEvent(ctx context.Context, tx pgx.Tx, o *domain.Order, env even
 			if err := s.Store.Transition(ctx, tx, o, domain.Cancelled, domain.ReasonAllItemsMissing); err != nil {
 				return err
 			}
-			if err := s.enqueue(ctx, tx, o, TaskReleaseHold, "", payload{Reason: domain.ReasonAllItemsMissing}); err != nil {
+			// Not a release: the units are not on the shelf, so they must not go back on sale.
+			if err := s.enqueue(ctx, tx, o, TaskCommitHold, "", payload{Picked: picked}); err != nil {
 				return err
 			}
 			return s.refundRemaining(ctx, tx, o, domain.ReasonAllItemsMissing)

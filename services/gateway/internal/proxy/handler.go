@@ -87,7 +87,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		r.Header.Del(hd)
 	}
 
-	route, _, ok := h.Router.Match(r.URL.Path)
+	route, ok := h.Router.Match(r.URL.Path)
 	if !ok {
 		h.reject(w, r, "not_found", problem.New(http.StatusNotFound, "no such endpoint"))
 		return
@@ -123,9 +123,12 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if !route.Stream && h.RequestTimeout > 0 {
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, h.RequestTimeout)
+	if route.Stream {
+		ctx, cancel := httpx.UntilShutdown(ctx)
+		defer cancel()
+		r = r.WithContext(ctx)
+	} else if h.RequestTimeout > 0 {
+		ctx, cancel := context.WithTimeout(ctx, h.RequestTimeout)
 		defer cancel()
 		r = r.WithContext(ctx)
 	}

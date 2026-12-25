@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
@@ -188,7 +189,7 @@ func (h *HTTP) quote(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	n, err := h.Store.CountLiveOrders(ctx, httpx.UserFrom(ctx).ID)
+	n, err := h.Store.CountLiveOrders(ctx, h.Store.DB, httpx.UserFrom(ctx).ID)
 	if err != nil {
 		h.fail(w, r, err)
 		return
@@ -270,12 +271,26 @@ func (h *HTTP) create(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	note := strings.TrimSpace(in.DeliveryNote)
-	if len(note) > domain.MaxDeliveryNote {
+	if utf8.RuneCountInString(note) > domain.MaxDeliveryNote {
 		problem.Write(w, r, problem.Validation(problem.FieldError{Field: "delivery_note", Message: "must be at most 140 characters"}))
 		return
 	}
 	ids, qty, ok := mergeLines(w, r, in.Items)
 	if !ok {
+		return
+	}
+
+	// An earlier try may have stored the order but lost its response. Look
+	// before pricing: that order counts against first-order offers, and its
+	// products may be gone by now.
+	key := r.Header.Get(idempotency.Header)
+	prev, err := h.Store.FindByIdempotencyKey(ctx, user.ID, key)
+	if err == nil {
+		httpx.WriteJSON(w, http.StatusOK, prev)
+		return
+	}
+	if !errors.Is(err, store.ErrNotFound) {
+		h.fail(w, r, err)
 		return
 	}
 
@@ -307,21 +322,6 @@ func (h *HTTP) create(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	n, err := h.Store.CountLiveOrders(ctx, user.ID)
-	if err != nil {
-		h.fail(w, r, err)
-		return
-	}
-	bill, err := domain.Quote(domain.QuoteInput{Lines: priced, CouponCode: in.CouponCode, TipPaise: in.TipPaise, At: time.Now(), FirstOrder: n == 0}, domain.DefaultFees)
-	switch {
-	case errors.Is(err, domain.ErrTip):
-		problem.Write(w, r, problem.Validation(problem.FieldError{Field: "tip_paise", Message: err.Error()}))
-		return
-	case errors.Is(err, domain.ErrCoupon):
-		problem.Write(w, r, problem.New(http.StatusUnprocessableEntity, couponReason(err)).WithType("coupon-invalid"))
-		return
-	}
-
 	o := domain.Order{
 		ID:           uuid.Must(uuid.NewV7()).String(),
 		UserID:       user.ID,
@@ -341,16 +341,25 @@ func (h *HTTP) create(w http.ResponseWriter, r *http.Request) {
 	if o.Address.ReceiverName != "" {
 		o.CustomerName = o.Address.ReceiverName
 	}
-	o.ApplyBill(bill)
 	if sc := trace.SpanContextFromContext(ctx); sc.IsValid() {
 		id := sc.TraceID().String()
 		o.TraceID = &id
 	}
 
-	key := r.Header.Get(idempotency.Header)
 	var existing bool
 	err = pgx.BeginFunc(ctx, h.Store.DB, func(tx pgx.Tx) error {
-		var err error
+		if err := h.Store.LockUser(ctx, tx, user.ID); err != nil {
+			return err
+		}
+		n, err := h.Store.CountLiveOrders(ctx, tx, user.ID)
+		if err != nil {
+			return err
+		}
+		bill, err := domain.Quote(domain.QuoteInput{Lines: priced, CouponCode: in.CouponCode, TipPaise: in.TipPaise, At: time.Now(), FirstOrder: n == 0}, domain.DefaultFees)
+		if err != nil {
+			return err
+		}
+		o.ApplyBill(bill)
 		existing, err = h.Store.Insert(ctx, tx, &o, key)
 		if err != nil || existing {
 			return err
@@ -358,7 +367,14 @@ func (h *HTTP) create(w http.ResponseWriter, r *http.Request) {
 		_, err = h.Store.Enqueue(ctx, tx, o.ID, saga.TaskReserveStock, "", map[string]any{})
 		return err
 	})
-	if err != nil {
+	switch {
+	case errors.Is(err, domain.ErrTip):
+		problem.Write(w, r, problem.Validation(problem.FieldError{Field: "tip_paise", Message: err.Error()}))
+		return
+	case errors.Is(err, domain.ErrCoupon):
+		problem.Write(w, r, problem.New(http.StatusUnprocessableEntity, couponReason(err)).WithType("coupon-invalid"))
+		return
+	case err != nil:
 		h.fail(w, r, err)
 		return
 	}
@@ -399,7 +415,7 @@ func (h *HTTP) rate(w http.ResponseWriter, r *http.Request) {
 	case in.RiderStars != nil && (*in.RiderStars < 1 || *in.RiderStars > 5):
 		problem.Write(w, r, problem.Validation(problem.FieldError{Field: "rider_stars", Message: "must be 1-5"}))
 		return
-	case len(comment) > 280:
+	case utf8.RuneCountInString(comment) > 280:
 		problem.Write(w, r, problem.Validation(problem.FieldError{Field: "comment", Message: "must be at most 280 characters"}))
 		return
 	}
@@ -461,16 +477,12 @@ func (h *HTTP) get(w http.ResponseWriter, r *http.Request) {
 
 func (h *HTTP) cancel(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	if _, err := h.Saga.Cancel(ctx, chi.URLParam(r, "id"), httpx.UserFrom(ctx).ID); err != nil {
+	id := chi.URLParam(r, "id")
+	if err := h.Saga.Cancel(ctx, id, httpx.UserFrom(ctx).ID); err != nil {
 		h.fail(w, r, err)
 		return
 	}
-	o, err := h.Store.Get(ctx, h.Store.DB, chi.URLParam(r, "id"))
-	if err != nil {
-		h.fail(w, r, err)
-		return
-	}
-	httpx.WriteJSON(w, http.StatusOK, o)
+	h.respondOrder(w, r, id)
 }
 
 func (h *HTTP) opsList(w http.ResponseWriter, r *http.Request) {
@@ -484,12 +496,7 @@ func (h *HTTP) opsList(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *HTTP) opsGet(w http.ResponseWriter, r *http.Request) {
-	o, err := h.Store.Get(r.Context(), h.Store.DB, chi.URLParam(r, "id"))
-	if err != nil {
-		h.fail(w, r, err)
-		return
-	}
-	httpx.WriteJSON(w, http.StatusOK, o)
+	h.respondOrder(w, r, chi.URLParam(r, "id"))
 }
 
 func (h *HTTP) opsStats(w http.ResponseWriter, r *http.Request) {
@@ -543,7 +550,7 @@ func (h *HTTP) fail(w http.ResponseWriter, r *http.Request, err error) {
 		problem.Write(w, r, problem.New(http.StatusConflict, "this order is already packed or finished and can't be cancelled").WithType("not-cancellable"))
 	case errors.Is(err, store.ErrNotRatable):
 		problem.Write(w, r, problem.New(http.StatusConflict, err.Error()).WithType("not-ratable"))
-	case errors.Is(err, saga.ErrIssueInvalid):
+	case errors.Is(err, saga.ErrIssueInvalid), errors.Is(err, saga.ErrIssueNote):
 		problem.Write(w, r, problem.New(http.StatusUnprocessableEntity, err.Error()).WithType("issue-invalid"))
 	case errors.Is(err, saga.ErrIssueDuplicate):
 		problem.Write(w, r, problem.New(http.StatusConflict, err.Error()).WithType("issue-duplicate"))

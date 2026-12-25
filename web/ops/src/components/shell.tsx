@@ -1,6 +1,6 @@
 "use client";
 
-import { MutationCache, QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
+import { MutationCache, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { Activity, Bike, KeyRound, Loader2, LogOut, Moon, Smartphone, Store as StoreIcon, Sun } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
@@ -13,10 +13,10 @@ import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Toaster } from "@/components/ui/sonner";
-import { TooltipProvider } from "@/components/ui/tooltip";
+import { JAEGER_URL } from "@/lib/api";
 import { LiveProvider, useLiveConnected } from "@/lib/live";
 import { useIsClient } from "@/lib/persisted";
-import { ALL_STORES, SessionProvider, useSession, useStoresQueryFn } from "@/lib/session";
+import { ALL_STORES, useSession, useStores } from "@/lib/session";
 import { cn } from "@/lib/utils";
 
 export function Shell({ children }: { children: ReactNode }) {
@@ -30,11 +30,7 @@ export function Shell({ children }: { children: ReactNode }) {
   return (
     <ThemeProvider attribute="class" defaultTheme="system" enableSystem disableTransitionOnChange>
       <QueryClientProvider client={client}>
-        <TooltipProvider delayDuration={300}>
-          <SessionProvider>
-            <Gate>{children}</Gate>
-          </SessionProvider>
-        </TooltipProvider>
+        <Gate>{children}</Gate>
         <Toaster position="top-center" richColors closeButton />
       </QueryClientProvider>
     </ThemeProvider>
@@ -47,7 +43,7 @@ function Gate({ children }: { children: ReactNode }) {
   if (!isClient) return <Skeleton className="m-6 h-[80vh] rounded-3xl" />;
   if (!user) return <LoginScreen />;
   return (
-    <LiveProvider storeId={storeId === ALL_STORES ? null : storeId} enabled={!!user}>
+    <LiveProvider storeId={storeId === ALL_STORES ? null : storeId}>
       <div className="flex min-h-screen">
         <Sidebar />
         <div className="flex min-w-0 flex-1 flex-col">
@@ -90,7 +86,7 @@ function Sidebar() {
         </Link>
       ))}
       <div className="mt-auto flex flex-col gap-1 text-xs text-muted-foreground">
-        <a className="rounded px-3 py-1 hover:bg-muted" href="http://localhost:16686" target="_blank" rel="noreferrer">
+        <a className="rounded px-3 py-1 hover:bg-muted" href={JAEGER_URL} target="_blank" rel="noreferrer">
           Jaeger traces ↗
         </a>
         <a className="rounded px-3 py-1 hover:bg-muted" href="http://localhost:3030" target="_blank" rel="noreferrer">
@@ -106,7 +102,7 @@ function TopBar() {
   const connected = useLiveConnected();
   const { resolvedTheme, setTheme } = useTheme();
   const path = usePathname();
-  const stores = useQuery({ queryKey: ["stores"], queryFn: useStoresQueryFn(), staleTime: Infinity });
+  const stores = useStores();
 
   return (
     <header className="sticky top-0 z-30 flex flex-wrap items-center gap-3 border-b bg-background/85 px-4 py-2.5 backdrop-blur md:px-6">

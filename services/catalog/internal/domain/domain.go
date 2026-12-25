@@ -111,7 +111,7 @@ type Repo interface {
 const (
 	DefaultLimit = 200
 	MaxIDs       = 200
-	MaxSearchLen = 64
+	MaxSearchLen = 64 // characters
 )
 
 // Normalize trims the search term, clamps the limit, dedupes IDs and
@@ -138,11 +138,13 @@ func (q Query) Normalize() Query {
 	return q
 }
 
-// NormalizeTerm lower-cases, trims and bounds a search term.
+// NormalizeTerm lower-cases, trims and bounds a search term, and drops bytes
+// Postgres would refuse (invalid UTF-8 and NUL).
 func NormalizeTerm(s string) string {
+	s = strings.ReplaceAll(strings.ToValidUTF8(s, ""), "\x00", "")
 	s = strings.ToLower(strings.TrimSpace(s))
-	if len(s) > MaxSearchLen {
-		s = s[:MaxSearchLen]
+	if r := []rune(s); len(r) > MaxSearchLen {
+		s = string(r[:MaxSearchLen])
 	}
 	return s
 }

@@ -65,9 +65,12 @@ type Execer interface {
 	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
 }
 
-// Prune deletes bookkeeping older than retention. Keep retention well above
-// the longest time an event could be redelivered (Kafka retention).
-func Prune(ctx context.Context, db Execer, retention time.Duration) error {
+// retention must stay well above the longest time an event could be
+// redelivered (domain event topics keep 7 days).
+const retention = 14 * 24 * time.Hour
+
+// Prune deletes bookkeeping older than retention. Run it periodically.
+func Prune(ctx context.Context, db Execer) error {
 	_, err := db.Exec(ctx,
 		`DELETE FROM processed_events WHERE processed_at < now() - make_interval(secs => $1)`,
 		retention.Seconds())

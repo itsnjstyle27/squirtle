@@ -8,6 +8,7 @@ import (
 
 	"github.com/itsnjstyle27/squirtle/pkg/app"
 	"github.com/itsnjstyle27/squirtle/pkg/httpx"
+	"github.com/itsnjstyle27/squirtle/pkg/inbox"
 	"github.com/itsnjstyle27/squirtle/pkg/kafka"
 	"github.com/itsnjstyle27/squirtle/pkg/migrate"
 	"github.com/itsnjstyle27/squirtle/pkg/outbox"
@@ -69,6 +70,7 @@ func main() {
 			return err
 		}
 		a.Go("consumer", consumer.Run)
+		a.Every("prune processed events", time.Hour, func(ctx context.Context) error { return inbox.Prune(ctx, pool) })
 
 		router := httpx.NewRouter(a.Log)
 		(&api.HTTP{Store: st, SpeedKmh: speed, OnPacked: assigner.Wake, Log: a.Log}).Routes(router)

@@ -87,15 +87,23 @@ func (s *Store) Levels(ctx context.Context, storeID string) ([]domain.StockLevel
 }
 
 // Adjust changes on_hand by delta (a delivery, a count correction) and records
-// who did it. It refuses to push on_hand below the units already reserved.
+// who did it. A product new to the store starts at zero. It refuses to push
+// on_hand below the units already reserved.
 func (s *Store) Adjust(ctx context.Context, storeID, productID string, delta int, reason, actor string) (domain.StockLevel, error) {
 	var lvl domain.StockLevel
+	if ok, err := s.StoreExists(ctx, storeID); err != nil {
+		return lvl, err
+	} else if !ok {
+		return lvl, domain.ErrNotFound
+	}
 	err := pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx,
+			`INSERT INTO stock (store_id, product_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`, storeID, productID); err != nil {
+			return err
+		}
 		err := tx.QueryRow(ctx, `
-			INSERT INTO stock (store_id, product_id, on_hand) VALUES ($1, $2, GREATEST($3, 0))
-			ON CONFLICT (store_id, product_id) DO UPDATE
-			   SET on_hand = stock.on_hand + $3, updated_at = now()
-			 WHERE stock.on_hand + $3 >= stock.reserved
+			UPDATE stock SET on_hand = on_hand + $3, updated_at = now()
+			WHERE store_id = $1 AND product_id = $2 AND on_hand + $3 >= reserved
 			RETURNING product_id, on_hand, reserved, on_hand - reserved, updated_at`,
 			storeID, productID, delta).Scan(&lvl.ProductID, &lvl.OnHand, &lvl.Reserved, &lvl.Available, &lvl.UpdatedAt)
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -400,43 +408,40 @@ func releaseItems(ctx context.Context, tx pgx.Tx, reservationID, orderID, storeI
 }
 
 // SweepExpired releases up to limit ACTIVE holds whose TTL has passed and
-// returns how many it released. SKIP LOCKED lets several sweepers (replicas)
-// work side by side, and skips holds that a ConfirmHold or ReleaseHold call
-// currently has locked: whoever holds the row lock decides that hold's fate.
+// returns how many it released. Each hold is its own transaction, so stock
+// rows are only ever locked in product order (see Reserve).
 func (s *Store) SweepExpired(ctx context.Context, limit int) (int, error) {
-	n := 0
-	err := pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
-		rows, err := tx.Query(ctx, `
-			SELECT id, order_id, store_id FROM reservations
-			WHERE status = 'ACTIVE' AND expires_at < now()
-			ORDER BY expires_at LIMIT $1
-			FOR UPDATE SKIP LOCKED`, limit)
+	for n := range limit {
+		released, err := s.releaseOldestExpired(ctx)
+		if err != nil || !released {
+			return n, err
+		}
+	}
+	return limit, nil
+}
+
+// releaseOldestExpired releases one expired hold and reports whether there was
+// one. SKIP LOCKED lets several sweepers (replicas) work side by side, and
+// skips holds that a ConfirmHold or ReleaseHold call currently has locked:
+// whoever holds the row lock decides that hold's fate.
+func (s *Store) releaseOldestExpired(ctx context.Context) (released bool, err error) {
+	err = pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
+		var id, orderID, storeID string
+		err := tx.QueryRow(ctx, `
+			UPDATE reservations SET status = 'RELEASED', release_reason = $1, closed_at = now()
+			WHERE id = (SELECT id FROM reservations WHERE status = 'ACTIVE' AND expires_at < now()
+			            ORDER BY expires_at LIMIT 1 FOR UPDATE SKIP LOCKED)
+			RETURNING id, order_id, store_id`, domain.ReasonExpired).Scan(&id, &orderID, &storeID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
 		if err != nil {
 			return err
 		}
-		type hold struct{ id, orderID, storeID string }
-		holds, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (hold, error) {
-			var h hold
-			err := r.Scan(&h.id, &h.orderID, &h.storeID)
-			return h, err
-		})
-		if err != nil {
-			return err
-		}
-		for _, h := range holds {
-			if _, err := tx.Exec(ctx, `
-				UPDATE reservations SET status = 'RELEASED', release_reason = $2, closed_at = now() WHERE id = $1`,
-				h.id, domain.ReasonExpired); err != nil {
-				return err
-			}
-			if err := releaseItems(ctx, tx, h.id, h.orderID, h.storeID, domain.ReasonExpired); err != nil {
-				return err
-			}
-		}
-		n = len(holds)
-		return nil
+		released = true
+		return releaseItems(ctx, tx, id, orderID, storeID, domain.ReasonExpired)
 	})
-	return n, err
+	return released, err
 }
 
 // Holds lists holds for operators. stuckOnly keeps ACTIVE holds whose expiry

@@ -3,6 +3,7 @@ package domain
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 )
 
@@ -110,5 +111,24 @@ func TestPerProductLimit(t *testing.T) {
 	var over OverLimit
 	if _, err := s.SetQty(context.Background(), "u", "s", "bread", 5); !errors.As(err, &over) || over.Limit != 4 {
 		t.Fatalf("want OverLimit(4), got %v", err)
+	}
+}
+
+func TestLineLimitIgnoresProductsNoLongerSold(t *testing.T) {
+	ctx := context.Background()
+	for _, sold := range []bool{true, false} {
+		s := newSvc()
+		for i := range MaxLines {
+			id := fmt.Sprintf("old-%d", i)
+			s.Repo.(memRepo)[id] = 1
+			s.Catalog.(fakeCatalog)[id] = Product{ID: id, Name: id, Active: sold}
+		}
+		_, err := s.SetQty(ctx, "u", "st", "milk", 1)
+		if sold && !errors.Is(err, ErrTooManyLines) {
+			t.Fatalf("31st product: %v, want ErrTooManyLines", err)
+		}
+		if !sold && err != nil {
+			t.Fatalf("a cart of hidden lines refused a new product: %v", err)
+		}
 	}
 }

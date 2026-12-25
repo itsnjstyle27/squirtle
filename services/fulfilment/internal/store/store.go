@@ -18,6 +18,7 @@ import (
 	"github.com/itsnjstyle27/squirtle/pkg/events"
 	"github.com/itsnjstyle27/squirtle/pkg/kafka"
 	"github.com/itsnjstyle27/squirtle/pkg/outbox"
+	"github.com/itsnjstyle27/squirtle/pkg/postgres"
 	"github.com/itsnjstyle27/squirtle/services/fulfilment/internal/domain"
 )
 
@@ -109,7 +110,7 @@ func scanTask(row pgx.Row) (domain.Task, error) {
 		&t.AddressLabel, &t.AddressLine, &t.AddressLat, &t.AddressLng, &t.Status, &t.ETAMinutes, &t.CreatedAt, &t.UpdatedAt,
 		&t.PlacedAt, &t.PaymentMethod, &t.TotalPaise, &t.TipPaise, &t.Instructions, &t.DeliveryNote,
 		&t.AddressHouse, &t.AddressFloor, &t.AddressLandmark, &t.ReceiverPhone)
-	if errors.Is(err, pgx.ErrNoRows) {
+	if postgres.IsNotFound(err) {
 		return t, domain.ErrNotFound
 	}
 	return t, err
@@ -135,7 +136,7 @@ func scanDelivery(row pgx.Row) (domain.Delivery, error) {
 	var d domain.Delivery
 	err := row.Scan(&d.OrderID, &d.RiderID, &d.RiderName, &d.Status, &d.FromLat, &d.FromLng, &d.ToLat, &d.ToLng,
 		&d.DurationS, &d.AssignedAt, &d.StartedAt, &d.DeliveredAt)
-	if errors.Is(err, pgx.ErrNoRows) {
+	if postgres.IsNotFound(err) {
 		return d, domain.ErrNotFound
 	}
 	return d, err
@@ -155,16 +156,26 @@ func (s *Store) delivery(ctx context.Context, q dbtx, orderID string) (*domain.D
 
 // Task returns one pick task with items and delivery.
 func (s *Store) Task(ctx context.Context, orderID string) (domain.Task, error) {
-	t, err := scanTask(s.DB.QueryRow(ctx, `SELECT `+taskCols+` FROM pick_tasks t WHERE t.order_id = $1`, orderID))
+	return s.task(ctx, s.DB, orderID)
+}
+
+func (s *Store) task(ctx context.Context, q dbtx, orderID string) (domain.Task, error) {
+	t, err := scanTask(q.QueryRow(ctx, `SELECT `+taskCols+` FROM pick_tasks t WHERE t.order_id = $1`, orderID))
 	if err != nil {
 		return t, err
 	}
-	if t.Items, err = s.items(ctx, s.DB, orderID); err != nil {
-		return t, err
+	err = s.load(ctx, q, &t)
+	return t, err
+}
+
+// load fills in a task's items, the cash due and the delivery.
+func (s *Store) load(ctx context.Context, q dbtx, t *domain.Task) (err error) {
+	if t.Items, err = s.items(ctx, q, t.OrderID); err != nil {
+		return err
 	}
 	t.CashToCollect = domain.CashDue(t.PaymentMethod, t.TotalPaise, t.Items)
-	t.Delivery, err = s.delivery(ctx, s.DB, orderID)
-	return t, err
+	t.Delivery, err = s.delivery(ctx, q, t.OrderID)
+	return err
 }
 
 // ActiveTasks lists the store's queue: everything not yet handed to a rider
@@ -184,11 +195,7 @@ func (s *Store) ActiveTasks(ctx context.Context, storeID string) ([]domain.Task,
 		return nil, err
 	}
 	for i := range tasks {
-		if tasks[i].Items, err = s.items(ctx, s.DB, tasks[i].OrderID); err != nil {
-			return nil, err
-		}
-		tasks[i].CashToCollect = domain.CashDue(tasks[i].PaymentMethod, tasks[i].TotalPaise, tasks[i].Items)
-		if tasks[i].Delivery, err = s.delivery(ctx, s.DB, tasks[i].OrderID); err != nil {
+		if err := s.load(ctx, s.DB, &tasks[i]); err != nil {
 			return nil, err
 		}
 	}
@@ -203,6 +210,9 @@ func (s *Store) transition(ctx context.Context, q dbtx, orderID, from, to, stamp
 	}
 	tag, err := q.Exec(ctx, `UPDATE pick_tasks SET status = $3, updated_at = now()`+extra+`
 		WHERE order_id = $1 AND status = $2`, orderID, from, to)
+	if postgres.IsNotFound(err) {
+		return domain.ErrNotFound
+	}
 	if err != nil {
 		return err
 	}
@@ -228,6 +238,9 @@ func (s *Store) SetPicked(ctx context.Context, orderID, productID string, picked
 		FROM pick_tasks t
 		WHERE i.order_id = $1 AND i.product_id = $2 AND t.order_id = i.order_id
 		  AND t.status = 'PICKING' AND $3 BETWEEN 0 AND i.qty`, orderID, productID, picked)
+	if postgres.IsNotFound(err) {
+		return domain.ErrNotFound
+	}
 	if err != nil {
 		return err
 	}
@@ -317,12 +330,16 @@ func (s *Store) Pack(ctx context.Context, orderID string) error {
 // AssignWaiting gives each packed order without a rider the nearest free
 // rider at its store. The lease is a compare-and-set on the rider's version:
 // if another assigner (or a replica) took the rider first, the update
-// matches nothing and we try the next one. It returns how many orders got a
-// rider and how many are still waiting.
+// matches nothing and we try the next one. Each round takes the oldest 50
+// orders of every store, so a store without free riders cannot hold up the
+// others. It returns how many orders got a rider and how many still wait.
 func (s *Store) AssignWaiting(ctx context.Context) (assigned, waiting int, err error) {
 	rows, err := s.DB.Query(ctx, `
-		SELECT t.order_id FROM pick_tasks t LEFT JOIN deliveries d ON d.order_id = t.order_id
-		WHERE t.status = 'PACKED' AND d.order_id IS NULL ORDER BY t.packed_at LIMIT 50`)
+		SELECT order_id FROM (
+			SELECT t.order_id, t.packed_at, row_number() OVER (PARTITION BY t.store_id ORDER BY t.packed_at) AS place
+			FROM pick_tasks t LEFT JOIN deliveries d ON d.order_id = t.order_id
+			WHERE t.status = 'PACKED' AND d.order_id IS NULL) queue
+		WHERE place <= 50 ORDER BY packed_at`)
 	if err != nil {
 		return 0, 0, err
 	}
@@ -465,30 +482,32 @@ func (s *Store) StartDelivery(ctx context.Context, orderID string, speedKmh floa
 // matches. Deliveries created before codes existed have none and always match.
 // For a cash on delivery order the rider must also confirm the cash.
 func (s *Store) DeliverWithCode(ctx context.Context, orderID, code string, cashCollected bool) error {
-	var want string
-	err := s.DB.QueryRow(ctx, `SELECT delivery_code FROM deliveries WHERE order_id = $1`, orderID).Scan(&want)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return domain.ErrNotFound
-	}
-	if err != nil {
-		return err
-	}
-	if want != "" && subtle.ConstantTimeCompare([]byte(want), []byte(strings.TrimSpace(code))) != 1 {
-		return domain.ErrWrongCode
-	}
-	t, err := s.Task(ctx, orderID)
-	if err != nil {
-		return err
-	}
-	if t.CashToCollect > 0 {
-		if !cashCollected {
-			return domain.ErrCollectCash
+	return pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
+		var want string
+		err := tx.QueryRow(ctx, `SELECT delivery_code FROM deliveries WHERE order_id = $1`, orderID).Scan(&want)
+		if postgres.IsNotFound(err) {
+			return domain.ErrNotFound
 		}
-		if _, err := s.DB.Exec(ctx, `UPDATE deliveries SET cash_collected_paise = $2 WHERE order_id = $1`, orderID, t.CashToCollect); err != nil {
+		if err != nil {
 			return err
 		}
-	}
-	return s.Deliver(ctx, orderID)
+		if want != "" && subtle.ConstantTimeCompare([]byte(want), []byte(strings.TrimSpace(code))) != 1 {
+			return domain.ErrWrongCode
+		}
+		t, err := s.task(ctx, tx, orderID)
+		if err != nil {
+			return err
+		}
+		if t.CashToCollect > 0 {
+			if !cashCollected {
+				return domain.ErrCollectCash
+			}
+			if _, err := tx.Exec(ctx, `UPDATE deliveries SET cash_collected_paise = $2 WHERE order_id = $1`, orderID, t.CashToCollect); err != nil {
+				return err
+			}
+		}
+		return s.deliver(ctx, tx, orderID)
+	})
 }
 
 func placedAt(t time.Time) *time.Time {
@@ -539,33 +558,35 @@ func (s *Store) DueDepartures(ctx context.Context, wait time.Duration) ([]string
 // Deliver completes a delivery and frees the rider (who rides back to the
 // store instantly in this simulation).
 func (s *Store) Deliver(ctx context.Context, orderID string) error {
-	return pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
-		var riderID string
-		err := tx.QueryRow(ctx, `
-			UPDATE deliveries SET status = 'DELIVERED', delivered_at = now()
-			WHERE order_id = $1 AND status = 'OUT_FOR_DELIVERY' RETURNING rider_id`, orderID).Scan(&riderID)
-		if errors.Is(err, pgx.ErrNoRows) {
-			if d, derr := s.delivery(ctx, tx, orderID); derr == nil && d != nil {
-				return fmt.Errorf("%w: delivery is %s", domain.ErrWrongState, d.Status)
-			}
-			return domain.ErrNotFound
+	return pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error { return s.deliver(ctx, tx, orderID) })
+}
+
+func (s *Store) deliver(ctx context.Context, tx pgx.Tx, orderID string) error {
+	var riderID string
+	err := tx.QueryRow(ctx, `
+		UPDATE deliveries SET status = 'DELIVERED', delivered_at = now()
+		WHERE order_id = $1 AND status = 'OUT_FOR_DELIVERY' RETURNING rider_id`, orderID).Scan(&riderID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		if d, derr := s.delivery(ctx, tx, orderID); derr == nil && d != nil {
+			return fmt.Errorf("%w: delivery is %s", domain.ErrWrongState, d.Status)
 		}
-		if err != nil {
-			return err
-		}
-		if _, err := tx.Exec(ctx, `
-			UPDATE riders SET status = 'AVAILABLE', current_order_id = NULL, lat = home_lat, lng = home_lng,
-			       version = version + 1, updated_at = now()
-			WHERE id = $1 AND current_order_id = $2`, riderID, orderID); err != nil {
-			return err
-		}
-		var storeID string
-		if err := tx.QueryRow(ctx, `SELECT store_id FROM pick_tasks WHERE order_id = $1`, orderID).Scan(&storeID); err != nil {
-			return err
-		}
-		return emit(ctx, tx, orderID, "OrderDelivered", domain.OrderDelivered{
-			OrderID: orderID, StoreID: storeID, RiderID: riderID, DeliveredAt: time.Now().UTC(),
-		})
+		return domain.ErrNotFound
+	}
+	if err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `
+		UPDATE riders SET status = 'AVAILABLE', current_order_id = NULL, lat = home_lat, lng = home_lng,
+		       version = version + 1, updated_at = now()
+		WHERE id = $1 AND current_order_id = $2`, riderID, orderID); err != nil {
+		return err
+	}
+	var storeID string
+	if err := tx.QueryRow(ctx, `SELECT store_id FROM pick_tasks WHERE order_id = $1`, orderID).Scan(&storeID); err != nil {
+		return err
+	}
+	return emit(ctx, tx, orderID, "OrderDelivered", domain.OrderDelivered{
+		OrderID: orderID, StoreID: storeID, RiderID: riderID, DeliveredAt: time.Now().UTC(),
 	})
 }
 

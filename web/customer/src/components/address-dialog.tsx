@@ -9,7 +9,8 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { api, ApiError, newIdempotencyKey } from "@/lib/api";
+import { useIdempotencyKey } from "@/hooks/use-idempotency-key";
+import { api, ApiError } from "@/lib/api";
 import { useLocation } from "@/lib/location";
 import type { Address, AddressInput } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -59,8 +60,7 @@ function AddressForm({ address, onDone }: { address: Address | null; onDone: (a:
     receiver_phone: address?.receiver_phone ?? "",
   });
   const [forSomeoneElse, setForSomeoneElse] = useState(!!(address?.receiver_name || address?.receiver_phone));
-  // One key per form: a double submit or a retry can't create two addresses.
-  const [idemKey] = useState(newIdempotencyKey);
+  const [idemKey, renewIdemKey] = useIdempotencyKey();
   const set = (k: keyof typeof form) => (e: React.ChangeEvent<HTMLInputElement>) => setForm({ ...form, [k]: e.target.value });
 
   const save = useMutation({
@@ -90,6 +90,7 @@ function AddressForm({ address, onDone }: { address: Address | null; onDone: (a:
       onDone(a);
     },
     onError: (err) => {
+      renewIdemKey(err);
       const field = err instanceof ApiError ? (err.problem.errors as { field: string; message: string }[] | undefined)?.[0] : undefined;
       toast.error(field ? `${field.field.replaceAll("_", " ")}: ${field.message}` : err.message);
     },

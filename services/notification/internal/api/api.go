@@ -58,6 +58,8 @@ func (h *HTTP) staffStream(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *HTTP) stream(w http.ResponseWriter, r *http.Request, sub *hub.Subscriber, replay []hub.Message) {
+	ctx, cancel := httpx.UntilShutdown(r.Context())
+	defer cancel()
 	rc := http.NewResponseController(w)
 	_ = rc.SetWriteDeadline(time.Time{}) // streams outlive any write timeout
 	w.Header().Set("Content-Type", "text/event-stream")
@@ -82,7 +84,7 @@ func (h *HTTP) stream(w http.ResponseWriter, r *http.Request, sub *hub.Subscribe
 	defer heartbeat.Stop()
 	for {
 		select {
-		case <-r.Context().Done():
+		case <-ctx.Done():
 			return
 		case m := <-sub.C:
 			if writeEvent(w, m) != nil {

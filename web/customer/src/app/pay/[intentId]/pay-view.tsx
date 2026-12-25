@@ -7,7 +7,8 @@ import { useState } from "react";
 import { LogoMark } from "@/components/brand/logo";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
-import { api, newIdempotencyKey } from "@/lib/api";
+import { useIdempotencyKey } from "@/hooks/use-idempotency-key";
+import { api } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { rupees, shortId } from "@/lib/format";
 import { useIsClient } from "@/lib/persisted";
@@ -35,7 +36,7 @@ export function PayView({ intentId }: { intentId: string }) {
   const { user, openLogin } = useAuth();
   const router = useRouter();
   const [method, setMethod] = useState<Method>("upi");
-  const [idemKey] = useState(newIdempotencyKey);
+  const [idemKey, renewIdemKey] = useIdempotencyKey();
   const intent = useQuery({
     queryKey: ["intent", intentId],
     queryFn: () => api<PaymentIntent>(`/v1/payments/${intentId}`),
@@ -45,6 +46,7 @@ export function PayView({ intentId }: { intentId: string }) {
     mutationFn: (outcome: Outcome) =>
       api<{ intent: PaymentIntent }>(`/v1/payments/${intentId}/simulate`, { method: "POST", json: { outcome }, idempotencyKey: idemKey }),
     onSuccess: (res) => router.push(`/orders/${res.intent.order_id}`),
+    onError: renewIdemKey,
   });
 
   if (!isClient) return <Skeleton className="mx-auto h-96 max-w-md rounded-3xl" />;

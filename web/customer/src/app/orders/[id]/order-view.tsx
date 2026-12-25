@@ -12,6 +12,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
+import { useNow } from "@/hooks/use-now";
 import { api, ApiError } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { useCart } from "@/lib/cart";
@@ -64,8 +65,9 @@ export function OrderView({ id }: { id: string }) {
     );
   }
   if (order.isLoading) return <Skeleton className="mx-auto h-96 max-w-5xl rounded-3xl" />;
-  if (order.isError || !order.data) {
-    return <p className="py-20 text-center text-muted-foreground">We couldn&apos;t find that order.</p>;
+  if (!order.data) {
+    const missing = order.error instanceof ApiError && order.error.status === 404;
+    return <p className="py-20 text-center text-muted-foreground">{missing ? "We couldn't find that order." : order.error?.message}</p>;
   }
 
   const o = order.data;
@@ -427,11 +429,7 @@ function ReportIssueDialog({ order, open, onOpenChange }: { order: Order; open: 
 }
 
 function PayNow({ order }: { order: Order }) {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    const t = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(t);
-  }, []);
+  const now = useNow(1000);
   const left = order.payment_due_at ? Math.max(0, new Date(order.payment_due_at).getTime() - now) : 0;
   const mm = Math.floor(left / 60000);
   const ss = Math.floor((left % 60000) / 1000)
@@ -455,11 +453,7 @@ function PayNow({ order }: { order: Order }) {
 
 /** Counts down from the moment the order was placed to the promised delivery time. */
 function DeliveryTimer({ placedAt, etaMinutes }: { placedAt: string; etaMinutes: number }) {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    const t = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(t);
-  }, []);
+  const now = useNow(1000);
   const left = Math.round((new Date(placedAt).getTime() + etaMinutes * 60_000 - now) / 1000);
   const mm = String(Math.floor(Math.abs(left) / 60)).padStart(2, "0");
   const ss = String(Math.abs(left) % 60).padStart(2, "0");

@@ -6,12 +6,12 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/hex"
-	"errors"
 	"fmt"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/itsnjstyle27/squirtle/pkg/postgres"
 	"github.com/itsnjstyle27/squirtle/services/identity/internal/domain"
 )
 
@@ -19,19 +19,23 @@ import (
 type Store struct{ DB *pgxpool.Pool }
 
 func notFound(err error) error {
-	if errors.Is(err, pgx.ErrNoRows) {
+	if postgres.IsNotFound(err) {
 		return domain.ErrNotFound
 	}
 	return err
 }
 
+const challengeCols = `email, code_hash, expires_at, attempts, created_at`
+
+func scanChallenge(row pgx.Row) (domain.Challenge, error) {
+	var c domain.Challenge
+	err := row.Scan(&c.Email, &c.CodeHash, &c.ExpiresAt, &c.Attempts, &c.CreatedAt)
+	return c, notFound(err)
+}
+
 // GetChallenge implements domain.Repo.
 func (s *Store) GetChallenge(ctx context.Context, email string) (domain.Challenge, error) {
-	var c domain.Challenge
-	err := s.DB.QueryRow(ctx,
-		`SELECT email, code_hash, expires_at, attempts, created_at FROM otp_challenges WHERE email = $1`, email).
-		Scan(&c.Email, &c.CodeHash, &c.ExpiresAt, &c.Attempts, &c.CreatedAt)
-	return c, notFound(err)
+	return scanChallenge(s.DB.QueryRow(ctx, `SELECT `+challengeCols+` FROM otp_challenges WHERE email = $1`, email))
 }
 
 // PutChallenge replaces any previous challenge for the email.
@@ -46,10 +50,10 @@ func (s *Store) PutChallenge(ctx context.Context, c domain.Challenge) error {
 	return err
 }
 
-// IncrementAttempts implements domain.Repo.
-func (s *Store) IncrementAttempts(ctx context.Context, email string) error {
-	_, err := s.DB.Exec(ctx, `UPDATE otp_challenges SET attempts = attempts + 1 WHERE email = $1`, email)
-	return err
+// CountAttempt implements domain.Repo.
+func (s *Store) CountAttempt(ctx context.Context, email string) (domain.Challenge, error) {
+	return scanChallenge(s.DB.QueryRow(ctx,
+		`UPDATE otp_challenges SET attempts = attempts + 1 WHERE email = $1 RETURNING `+challengeCols, email))
 }
 
 // DeleteChallenge implements domain.Repo.
@@ -125,7 +129,7 @@ func (s *Store) UpdateAddress(ctx context.Context, a domain.Address) (domain.Add
 func (s *Store) DeleteAddress(ctx context.Context, userID, id string) error {
 	tag, err := s.DB.Exec(ctx, `DELETE FROM addresses WHERE id = $1 AND user_id = $2`, id, userID)
 	if err != nil {
-		return err
+		return notFound(err)
 	}
 	if tag.RowsAffected() == 0 {
 		return domain.ErrNotFound
@@ -139,7 +143,8 @@ func (s *Store) GetAddress(ctx context.Context, userID, id string) (domain.Addre
 }
 
 // SigningKeys returns every key, newest first, creating the first one on a
-// fresh database. Two replicas racing here both end up with the same key.
+// fresh database. The table lock makes replicas that start together agree on
+// one key: without it each would sign with a key the others don't publish.
 func (s *Store) SigningKeys(ctx context.Context) ([]domain.SigningKey, error) {
 	keys, err := s.loadKeys(ctx)
 	if err != nil || len(keys) > 0 {
@@ -153,9 +158,16 @@ func (s *Store) SigningKeys(ctx context.Context) ([]domain.SigningKey, error) {
 	if _, err := rand.Read(kidBytes); err != nil {
 		return nil, err
 	}
-	if _, err := s.DB.Exec(ctx,
-		`INSERT INTO signing_keys (kid, private_key) SELECT $1, $2 WHERE NOT EXISTS (SELECT 1 FROM signing_keys)`,
-		hex.EncodeToString(kidBytes), priv.Seed()); err != nil {
+	err = pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `LOCK TABLE signing_keys IN SHARE ROW EXCLUSIVE MODE`); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx,
+			`INSERT INTO signing_keys (kid, private_key) SELECT $1, $2 WHERE NOT EXISTS (SELECT 1 FROM signing_keys)`,
+			hex.EncodeToString(kidBytes), priv.Seed())
+		return err
+	})
+	if err != nil {
 		return nil, fmt.Errorf("create signing key: %w", err)
 	}
 	return s.loadKeys(ctx)

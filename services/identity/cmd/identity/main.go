@@ -50,10 +50,13 @@ func main() {
 		}
 		svc := &domain.Service{Repo: st, Now: time.Now, NewID: newID}
 
+		idem := idempotency.NewPGStore(pool)
+		a.Every("prune idempotency keys", time.Hour, idem.Prune)
+
 		router := httpx.NewRouter(a.Log)
 		(&api.HTTP{
 			Svc: svc, Keys: keys, TokenTTL: tokenTTL, ExposeOTP: exposeOTP,
-			Idem: idempotency.NewPGStore(pool), Log: a.Log,
+			Idem: idem, Log: a.Log,
 		}).Routes(router)
 		a.ServeHTTP(router)
 

@@ -38,7 +38,7 @@ export function LocationDialog() {
     }
   }
 
-  function useMyLocation() {
+  function locateMe() {
     if (!navigator.geolocation) return toast.error("Geolocation isn't available in this browser");
     setBusy("gps");
     navigator.geolocation.getCurrentPosition(
@@ -93,7 +93,7 @@ export function LocationDialog() {
           </div>
 
           <div className="flex flex-col gap-1.5">
-            <Button variant="secondary" onClick={useMyLocation} disabled={!!busy} className="justify-start">
+            <Button variant="secondary" onClick={locateMe} disabled={!!busy} className="justify-start">
               {busy === "gps" ? <Loader2 className="animate-spin" /> : <LocateFixed />}
               Use my current location
             </Button>

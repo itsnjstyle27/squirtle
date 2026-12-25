@@ -26,6 +26,21 @@ func NewServer(addr string, h http.Handler) *http.Server {
 	}
 }
 
+type serverKey struct{}
+
+// UntilShutdown returns a context that also ends when the server starts to
+// shut down. Handlers that stream use it: a graceful shutdown waits for every
+// open request, and a stream never finishes by itself.
+func UntilShutdown(ctx context.Context) (context.Context, context.CancelFunc) {
+	server, ok := ctx.Value(serverKey{}).(context.Context)
+	ctx, cancel := context.WithCancel(ctx)
+	if !ok {
+		return ctx, cancel
+	}
+	stop := context.AfterFunc(server, cancel)
+	return ctx, func() { stop(); cancel() }
+}
+
 // Serve runs srv until ctx is cancelled, then stops accepting connections and
 // waits up to grace for in-flight requests to finish.
 func Serve(ctx context.Context, srv *http.Server, grace time.Duration) error {
@@ -38,6 +53,9 @@ func Serve(ctx context.Context, srv *http.Server, grace time.Duration) error {
 
 // ServeListener is Serve on an existing listener (tests bind to :0).
 func ServeListener(ctx context.Context, srv *http.Server, ln net.Listener, grace time.Duration) error {
+	srv.BaseContext = func(net.Listener) context.Context {
+		return context.WithValue(context.WithoutCancel(ctx), serverKey{}, ctx)
+	}
 	errCh := make(chan error, 1)
 	go func() { errCh <- srv.Serve(ln) }()
 

@@ -17,6 +17,7 @@ import (
 	"fmt"
 	"log/slog"
 	"time"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 	"go.opentelemetry.io/otel"
@@ -356,14 +357,14 @@ func (s *Saga) enqueue(ctx context.Context, tx pgx.Tx, o *domain.Order, kind, de
 	return err
 }
 
-// refund asks payment to return amount (capped at what is still
-// refundable). dedupe makes it exactly-once per purpose: "full", "stockout".
 // readyForStore reports whether an order may be handed to the store: paid
 // online, or cash on delivery with its stock reserved.
 func readyForStore(o *domain.Order) bool {
 	return o.Status == domain.Paid || (o.COD() && o.Status == domain.StockReserved)
 }
 
+// refund asks payment to return amount (capped at what is still
+// refundable). dedupe makes it exactly-once per purpose: "full", "stockout".
 func (s *Saga) refund(ctx context.Context, tx pgx.Tx, o *domain.Order, dedupe string, amount int64, reason string) error {
 	amount = min(amount, o.RefundableRemaining())
 	if amount <= 0 {
@@ -396,6 +397,7 @@ var (
 	ErrIssueCOD          = errors.New("cash orders cannot be refunded online; please contact support")
 	ErrIssueDuplicate    = errors.New("this item was already reported")
 	ErrIssueInvalid      = errors.New("pick an item from this order and a quantity you received")
+	ErrIssueNote         = fmt.Errorf("a note can have at most %d characters", domain.MaxIssueNote)
 )
 
 // IssueItem is one product in a problem report.
@@ -408,8 +410,11 @@ type IssueItem struct {
 // affected item to the original payment, through the same refund task as
 // every other refund (idempotent per product: "<order>:issue-<product>").
 func (s *Saga) ReportIssue(ctx context.Context, orderID, userID, kind, note string, items []IssueItem) error {
-	if _, ok := domain.IssueKinds[kind]; !ok || len(items) == 0 || len(note) > 280 {
+	if _, ok := domain.IssueKinds[kind]; !ok || len(items) == 0 {
 		return ErrIssueInvalid
+	}
+	if utf8.RuneCountInString(note) > domain.MaxIssueNote {
+		return ErrIssueNote
 	}
 	err := pgx.BeginFunc(ctx, s.Store.DB, func(tx pgx.Tx) error {
 		o, err := s.Store.Lock(ctx, tx, orderID)
@@ -471,8 +476,7 @@ func (s *Saga) ReportIssue(ctx context.Context, orderID, userID, kind, note stri
 
 // Cancel handles a customer's cancellation: close the order now, then queue
 // the compensations its current state needs.
-func (s *Saga) Cancel(ctx context.Context, orderID, userID string) (domain.Order, error) {
-	var result domain.Order
+func (s *Saga) Cancel(ctx context.Context, orderID, userID string) error {
 	err := pgx.BeginFunc(ctx, s.Store.DB, func(tx pgx.Tx) error {
 		o, err := s.Store.Lock(ctx, tx, orderID)
 		if err != nil {
@@ -499,17 +503,14 @@ func (s *Saga) Cancel(ctx context.Context, orderID, userID string) (domain.Order
 			}
 		}
 		if prev.IsPaid() {
-			if err := s.refundRemaining(ctx, tx, &o, domain.ReasonUserCancelled); err != nil {
-				return err
-			}
+			return s.refundRemaining(ctx, tx, &o, domain.ReasonUserCancelled)
 		}
-		result = o
 		return nil
 	})
 	if err == nil {
 		s.Notify()
 	}
-	return result, err
+	return err
 }
 
 // RunWatchdog cancels payment for orders stuck in PAYMENT_PENDING past their

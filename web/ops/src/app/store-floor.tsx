@@ -153,7 +153,7 @@ function PickSheet({ task, onClose, storeId }: { task: PickTask | null; onClose:
   const picking = task.status === "PICKING";
 
   return (
-    <Sheet open={!!task} onOpenChange={(o) => !o && onClose()}>
+    <Sheet open onOpenChange={(o) => !o && onClose()}>
       <SheetContent className="w-full gap-0 sm:max-w-lg">
         <SheetHeader className="border-b">
           <SheetTitle>Order #{shortId(task.order_id)}</SheetTitle>
@@ -330,27 +330,26 @@ function Inventory({ storeId }: { storeId: string }) {
           </TableBody>
         </Table>
       </div>
-      <AdjustDialog storeId={storeId} target={adjusting} onClose={() => setAdjusting(null)} />
+      {adjusting && <AdjustDialog storeId={storeId} target={adjusting} onClose={() => setAdjusting(null)} />}
     </div>
   );
 }
 
-function AdjustDialog({ storeId, target, onClose }: { storeId: string; target: { product: Product; level: StockLevel } | null; onClose: () => void }) {
+function AdjustDialog({ storeId, target, onClose }: { storeId: string; target: { product: Product; level: StockLevel }; onClose: () => void }) {
   const qc = useQueryClient();
   const [delta, setDelta] = useState(10);
   const [reason, setReason] = useState("delivery received");
   const adjust = useMutation({
     mutationFn: () =>
-      api<StockLevel>(`/v1/ops/stores/${storeId}/inventory/${target!.product.id}/adjust`, { method: "POST", json: { delta, reason } }),
+      api<StockLevel>(`/v1/ops/stores/${storeId}/inventory/${target.product.id}/adjust`, { method: "POST", json: { delta, reason } }),
     onSuccess: () => {
       toast.success("Stock updated");
       qc.invalidateQueries({ queryKey: ["levels", storeId] });
       onClose();
     },
   });
-  if (!target) return null;
   return (
-    <Dialog open={!!target} onOpenChange={(o) => !o && onClose()}>
+    <Dialog open onOpenChange={(o) => !o && onClose()}>
       <DialogContent className="sm:max-w-sm">
         <DialogHeader>
           <DialogTitle>

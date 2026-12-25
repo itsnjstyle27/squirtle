@@ -31,14 +31,12 @@ func init() { dns.SetMinResolutionInterval(2 * time.Second) }
 
 // NewServer returns a server with tracing, metrics, panic recovery and the
 // standard health service registered.
-func NewServer(log *slog.Logger, opts ...grpc.ServerOption) *grpc.Server {
-	base := []grpc.ServerOption{
+func NewServer(log *slog.Logger) *grpc.Server {
+	s := grpc.NewServer(
 		grpc.StatsHandler(otelgrpc.NewServerHandler()),
 		grpc.ChainUnaryInterceptor(recoverUnary(log), logUnary(log)),
-	}
-	s := grpc.NewServer(append(base, opts...)...)
-	hs := health.NewServer()
-	healthpb.RegisterHealthServer(s, hs)
+	)
+	healthpb.RegisterHealthServer(s, health.NewServer())
 	return s
 }
 
@@ -79,37 +77,30 @@ type ClientOptions struct {
 	// Idempotent lists full method names ("/pkg.Service/Method") that are safe
 	// to retry. Anything not listed is attempted once.
 	Idempotent []string
-	// MaxAttempts per call for idempotent methods. Default 3.
-	MaxAttempts int
-	// BaseBackoff and MaxBackoff shape the delay between attempts.
-	BaseBackoff, MaxBackoff time.Duration
 }
 
+// Retries of idempotent methods.
+const (
+	maxAttempts = 3
+	baseBackoff = 50 * time.Millisecond
+	maxBackoff  = 500 * time.Millisecond
+)
+
 // Dial opens a client connection (connects lazily).
-func Dial(target string, o ClientOptions, extra ...grpc.DialOption) (*grpc.ClientConn, error) {
+func Dial(target string, o ClientOptions) (*grpc.ClientConn, error) {
 	if o.Timeout <= 0 {
 		o.Timeout = 2 * time.Second
-	}
-	if o.MaxAttempts <= 0 {
-		o.MaxAttempts = 3
-	}
-	if o.BaseBackoff <= 0 {
-		o.BaseBackoff = 50 * time.Millisecond
-	}
-	if o.MaxBackoff <= 0 {
-		o.MaxBackoff = 500 * time.Millisecond
 	}
 	idem := make(map[string]bool, len(o.Idempotent))
 	for _, m := range o.Idempotent {
 		idem[m] = true
 	}
-	opts := []grpc.DialOption{
+	conn, err := grpc.NewClient(target,
 		grpc.WithTransportCredentials(insecure.NewCredentials()),
 		grpc.WithStatsHandler(otelgrpc.NewClientHandler()),
 		// Order matters: retry wraps timeout, so every attempt gets a fresh deadline.
-		grpc.WithChainUnaryInterceptor(retryUnary(o, idem), timeoutUnary(o.Timeout)),
-	}
-	conn, err := grpc.NewClient(target, append(opts, extra...)...)
+		grpc.WithChainUnaryInterceptor(retryUnary(idem), timeoutUnary(o.Timeout)),
+	)
 	if err != nil {
 		return nil, fmt.Errorf("grpc dial %s: %w", target, err)
 	}
@@ -135,21 +126,17 @@ func Retryable(err error) bool {
 	}
 }
 
-func retryUnary(o ClientOptions, idem map[string]bool) grpc.UnaryClientInterceptor {
+func retryUnary(idem map[string]bool) grpc.UnaryClientInterceptor {
 	return func(ctx context.Context, method string, req, reply any, cc *grpc.ClientConn, invoker grpc.UnaryInvoker, opts ...grpc.CallOption) error {
 		if !idem[method] {
 			return invoker(ctx, method, req, reply, cc, opts...)
 		}
-		var err error
-		for attempt := 1; attempt <= o.MaxAttempts; attempt++ {
-			err = invoker(ctx, method, req, reply, cc, opts...)
-			if err == nil || !Retryable(err) || attempt == o.MaxAttempts {
-				return err
-			}
-			if !backoff.Sleep(ctx, backoff.Jittered(attempt, o.BaseBackoff, o.MaxBackoff)) {
+		for attempt := 1; ; attempt++ {
+			err := invoker(ctx, method, req, reply, cc, opts...)
+			if err == nil || !Retryable(err) || attempt == maxAttempts ||
+				!backoff.Sleep(ctx, backoff.Jittered(attempt, baseBackoff, maxBackoff)) {
 				return err
 			}
 		}
-		return err
 	}
 }

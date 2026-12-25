@@ -6,13 +6,11 @@ import type { ReactNode } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { api } from "@/lib/api";
+import { api, JAEGER_URL } from "@/lib/api";
 import { rupees, shortId } from "@/lib/format";
 import { useLive } from "@/lib/live";
 import type { DeadLetter, Hold, HoldStats, OpsOrder, StuckTask } from "@/lib/types";
 import { cn } from "@/lib/utils";
-
-const JAEGER = process.env.NEXT_PUBLIC_JAEGER_URL ?? "http://localhost:16686";
 
 const STATES = ["CREATED", "STOCK_RESERVED", "PAYMENT_PENDING", "PAID", "PICKING", "PACKED", "RIDER_ASSIGNED", "OUT_FOR_DELIVERY", "DELIVERED", "PAYMENT_FAILED", "CANCELLED"];
 
@@ -23,7 +21,7 @@ function useOps<T>(key: string, path: string) {
 function TraceLink({ id }: { id: string | null }) {
   if (!id) return <span className="text-muted-foreground">—</span>;
   return (
-    <a href={`${JAEGER}/trace/${id}`} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 font-mono text-xs text-primary hover:underline">
+    <a href={`${JAEGER_URL}/trace/${id}`} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 font-mono text-xs text-primary hover:underline">
       {id.slice(0, 8)} <ExternalLink className="size-3" />
     </a>
   );
@@ -212,7 +210,7 @@ export function SystemView() {
             </TableBody>
           </Table>
         ) : (
-          <p className="text-sm text-muted-foreground">No dead letters. Poison messages land here after retries (try tests/chaos/poison-message.sh).</p>
+          <p className="text-sm text-muted-foreground">No dead letters. Poison messages land here after retries (try tests/chaos/poison_message.py).</p>
         )}
       </Card>
 

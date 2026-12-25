@@ -225,16 +225,11 @@ func (s *Store) Totals(ctx context.Context) (Totals, error) {
 	if err != nil {
 		return t, err
 	}
-	for rows.Next() {
-		var st string
-		var n int
-		if err := rows.Scan(&st, &n); err != nil {
-			rows.Close()
-			return t, err
-		}
-		t.ByStatus[st] = n
+	var st string
+	var n int
+	if _, err := pgx.ForEachRow(rows, []any{&st, &n}, func() error { t.ByStatus[st] = n; return nil }); err != nil {
+		return t, err
 	}
-	rows.Close()
 	err = s.DB.QueryRow(ctx, `
 		SELECT COALESCE(sum(amount_paise) FILTER (WHERE status = 'SUCCEEDED'), 0),
 		       COALESCE(sum(refunded_paise), 0),

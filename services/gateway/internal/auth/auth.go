@@ -53,7 +53,7 @@ type Verifier struct {
 
 	mu          sync.RWMutex
 	keys        map[string]ed25519.PublicKey
-	lastRefresh time.Time
+	lastRefresh time.Time // also after a failure, so an outage is not hammered
 }
 
 // NewVerifier fetches keys from jwksURL lazily and on Refresh.
@@ -97,17 +97,28 @@ func (v *Verifier) Run(ctx context.Context) error {
 
 // Refresh downloads the JWKS.
 func (v *Verifier) Refresh(ctx context.Context) error {
+	keys, err := v.fetch(ctx)
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	v.lastRefresh = time.Now()
+	if err == nil {
+		v.keys = keys
+	}
+	return err
+}
+
+func (v *Verifier) fetch(ctx context.Context) (map[string]ed25519.PublicKey, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, v.url, nil)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	resp, err := v.client.Do(req)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("jwks: status %d", resp.StatusCode)
+		return nil, fmt.Errorf("jwks: status %d", resp.StatusCode)
 	}
 	var doc struct {
 		Keys []struct {
@@ -115,7 +126,7 @@ func (v *Verifier) Refresh(ctx context.Context) error {
 		} `json:"keys"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&doc); err != nil {
-		return fmt.Errorf("jwks: %w", err)
+		return nil, fmt.Errorf("jwks: %w", err)
 	}
 	keys := map[string]ed25519.PublicKey{}
 	for _, k := range doc.Keys {
@@ -129,12 +140,9 @@ func (v *Verifier) Refresh(ctx context.Context) error {
 		keys[k.Kid] = ed25519.PublicKey(raw)
 	}
 	if len(keys) == 0 {
-		return errors.New("jwks: no usable Ed25519 keys")
+		return nil, errors.New("jwks: no usable Ed25519 keys")
 	}
-	v.mu.Lock()
-	v.keys, v.lastRefresh = keys, time.Now()
-	v.mu.Unlock()
-	return nil
+	return keys, nil
 }
 
 func (v *Verifier) key(ctx context.Context, kid string) (ed25519.PublicKey, error) {

@@ -23,16 +23,3 @@ export function LogoMark({ className }: { className?: string }) {
     </svg>
   );
 }
-
-export function Logo({ className, compact = false }: { className?: string; compact?: boolean }) {
-  return (
-    <span className={cn("inline-flex items-center gap-2", className)}>
-      <LogoMark />
-      {!compact && (
-        <span className="text-xl font-extrabold tracking-tight text-foreground">
-          squirtle<span className="text-fizz">.</span>
-        </span>
-      )}
-    </span>
-  );
-}

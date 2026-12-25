@@ -104,3 +104,29 @@ func TestServeDrainsInFlightRequests(t *testing.T) {
 		t.Fatalf("Serve returned %v", err)
 	}
 }
+
+func TestShutdownDoesNotWaitForStreams(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, stop := context.WithCancel(t.Context())
+	srv := NewServer("", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		stream, end := UntilShutdown(r.Context())
+		defer end()
+		_ = http.NewResponseController(w).Flush()
+		<-stream.Done()
+	}))
+	done := make(chan error, 1)
+	go func() { done <- ServeListener(ctx, srv, ln, 2*time.Second) }()
+	resp, err := http.Get("http://" + ln.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	start := time.Now()
+	stop()
+	if err := <-done; err != nil || time.Since(start) > time.Second {
+		t.Fatalf("shutdown took %v: %v", time.Since(start), err)
+	}
+}

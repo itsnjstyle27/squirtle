@@ -3,6 +3,7 @@
 // and trace_id (handy for looking a failure up in Jaeger).
 
 export const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8080";
+export const JAEGER_URL = process.env.NEXT_PUBLIC_JAEGER_URL ?? "http://localhost:16686";
 
 export type Problem = {
   type?: string;
@@ -79,9 +80,4 @@ export async function api<T>(path: string, init: ApiInit = {}): Promise<T> {
     throw new ApiError(res.status, (data as Problem) ?? { title: res.statusText });
   }
   return data as T;
-}
-
-/** A fresh Idempotency-Key. */
-export function newIdempotencyKey(): string {
-  return crypto.randomUUID();
 }

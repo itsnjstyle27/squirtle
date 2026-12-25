@@ -8,6 +8,7 @@ import (
 
 	"github.com/itsnjstyle27/squirtle/pkg/app"
 	"github.com/itsnjstyle27/squirtle/pkg/httpx"
+	"github.com/itsnjstyle27/squirtle/pkg/inbox"
 	"github.com/itsnjstyle27/squirtle/pkg/kafka"
 	"github.com/itsnjstyle27/squirtle/pkg/migrate"
 	"github.com/itsnjstyle27/squirtle/pkg/postgres"
@@ -62,20 +63,8 @@ func main() {
 		}
 		a.Go("dlq-consumer", dlq.Run)
 
-		a.Go("prune", func(ctx context.Context) error {
-			t := time.NewTicker(time.Hour)
-			defer t.Stop()
-			for {
-				select {
-				case <-ctx.Done():
-					return nil
-				case <-t.C:
-					if err := st.Prune(ctx); err != nil {
-						a.Log.WarnContext(ctx, "prune failed", "error", err)
-					}
-				}
-			}
-		})
+		a.Every("prune notifications", time.Hour, st.Prune)
+		a.Every("prune processed events", time.Hour, func(ctx context.Context) error { return inbox.Prune(ctx, pool) })
 
 		router := httpx.NewRouter(a.Log)
 		(&api.HTTP{Store: st, Hub: h, Log: a.Log}).Routes(router)
